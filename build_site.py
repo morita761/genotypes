@@ -45,7 +45,7 @@ def inventory():
             arms[a] = {"parts": split_parts(o.get("chr" + a), o.get("site" + a), o.get("pos" + a)),
                        "bal": o.get("bal" + a, "")}
         out.append({
-            "id": o["id"], "label": o["label"], "lab_label": o["lab_label"],
+            "id": o["id"], "label": o["label"], "admin_label": o["admin_label"],
             "genotype": o["genotype"], "X": o["X"], "arms": arms,
             "unplaced": o.get("unplaced", ""), "sources": o.get("sources", ""),
             "recombinant": o.get("recombinant", ""), "notes": r.get("notes", ""),
@@ -290,7 +290,7 @@ function invRows(){
     if(w && !x.warn.length) return false;
     if(r && !x.recombinant) return false;
     if(!q) return true;
-    return (x.id + " " + x.label + " " + x.lab_label + " " + x.genotype + " " +
+    return (x.id + " " + x.label + " " + x.admin_label + " " + x.genotype + " " +
             x.notes).toLowerCase().includes(q);
   });
 }
@@ -300,7 +300,7 @@ function drawInv(){
     <tr data-id="${x.id}" class="${sel===x.id?"sel":""}">
       <td class="id">${esc(x.id)}</td>
       <td><span class="lab">${esc(x.label || "")}</span>${
-        x.lab_label ? `<div class="sub">研 ${esc(x.lab_label)}</div>` : ""}</td>
+        x.admin_label ? `<div class="sub">${esc(x.admin_label)}</div>` : ""}</td>
       <td>${esc(x.X)}</td>
       <td>${armCell(x.arms["2"])}</td>
       <td>${armCell(x.arms["3"])}</td>
@@ -333,7 +333,7 @@ function openInv(id){
       ${x.recombinant ? `<dt>組み換え</dt><dd>${esc(x.recombinant)}</dd>` : ""}
       ${x.sources ? `<dt>由来</dt><dd>${esc(x.sources)}</dd>` : ""}
       ${x.made_by ? `<dt>作った人</dt><dd>${esc(x.made_by)}</dd>` : ""}
-      ${x.lab_label ? `<dt>研究室番号</dt><dd>${esc(x.lab_label)}</dd>` : ""}
+      ${x.admin_label ? `<dt>管理ラベル</dt><dd>${esc(x.admin_label)}</dd>` : ""}
     </dl>
     ${x.notes ? `<div class="k">メモ</div><div class="note">${esc(x.notes)}</div>` : ""}
     ${x.warn.length ? `<div class="k">直すべきこと</div>` +

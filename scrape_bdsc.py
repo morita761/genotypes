@@ -297,8 +297,13 @@ def add_stocks(picked, stocks, interactive=True, auto_yes=False):
             print("              genotype は必要に応じて変えてください。")
             continue
         g = ck.inventory_genotype(n, resolver)
-        print(f"  inventory : label={n}  genotype={g}")
-        plan.append({"label": n, "genotype": g, "notes": f"由来 BDSC {n}"})
+        label = picked.get(n) or ""
+        if interactive and not label:
+            label = prompt(f"  inventory での呼び名（空でよい。例 UAS-jGCaMP8f）> ")
+        print(f"  inventory : 管理ラベル={n}  呼び名={label or '（空）'}")
+        print(f"              genotype={g}")
+        plan.append({"admin_label": n, "label": label, "genotype": g,
+                     "notes": f"由来 BDSC {n}"})
 
     if not plan:
         print("\ninventory.csv に足すものはありません（すべて既にあります）。")
@@ -310,7 +315,8 @@ def add_stocks(picked, stocks, interactive=True, auto_yes=False):
         return
     added = ck.append_inventory(plan)
     for a in added:
-        print(f"  {a['id']}  label={a['label']}  {a['genotype']}")
+        print(f"  {a['id']}  管理ラベル={a['admin_label']}  呼び名={a['label'] or '（空）'}"
+              f"  {a['genotype']}")
     print("\n★ notes は後で追加してください。"
           "（組み換えの予定、実際に手元にあるバランサー、確認した日など）")
     print(f"  {ck.INVENTORY.name} を開いて {added[0]['id']} 以降の notes 列に書き足してください。")
@@ -338,7 +344,7 @@ def interactive(first=None):
             got = choose(hits)
         for n, r in got:
             picked[n] = picked.get(n) or prompt(
-                f"  BDSC {n} の部品表での呼び名（空でよい。例 MB320C）> ")
+                f"  BDSC {n} の呼び名（部品表と inventory の両方に使う。空でよい。例 MB320C）> ")
             print(f"  追加予定: BDSC {n}")
         if picked and not ask(f"さらに探しますか？（いま {len(picked)} 件）", default=True):
             break

@@ -1,2 +1,2 @@
-id,lab_label,label,genotype,made_by,notes
+id,admin_label,label,genotype,made_by,notes
 INV001,,例: UAS-tdTomato,w; UAS-IVS-myr-tdTomato (BDSC 32222)/CyO; MKRS/TM6B,,"genotype は「X; 第2; 第3」。'/' の後ろはバランサー。1 本に 2 つ書けば組み換え体の記録になる。括弧にはサイト（attP40 など）か BDSC 番号を書く。番号だけ書けば BDSC から遺伝型を引く"

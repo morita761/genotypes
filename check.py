@@ -32,10 +32,11 @@ INVENTORY = HERE / "inventory.csv"
 CUSTOM_STOCKS = HERE / "custom_stocks.csv"
 BDSC_STOCKS = HERE / "bdsc_stocks.csv"
 
-# 手で書く列。label = 自分の呼び名、genotype = 遺伝型、lab_label = 研究室のストック番号
-INV_FIELDS = ["id", "lab_label", "label", "genotype", "made_by", "notes"]
+# 手で書く列。label = 自分の呼び名、genotype = 遺伝型、
+# admin_label = 管理ラベル（研究室のストック番号・BDSC 番号など、実物を探すための番号）
+INV_FIELDS = ["id", "admin_label", "label", "genotype", "made_by", "notes"]
 # 画面に出すだけの項目（ファイルには書き出さない）
-RES_FIELDS = ["id", "lab_label", "label", "genotype", "X", "chr2", "site2", "bal2",
+RES_FIELDS = ["id", "admin_label", "label", "genotype", "X", "chr2", "site2", "bal2",
               "chr3", "site3", "bal3", "chr4", "bal4", "unplaced", "sources",
               "pos2", "pos3", "recombinant", "memo", "interp", "warnings"]
 CUSTOM_FIELDS = ["name", "maker", "site", "chromosome", "transgenes",
@@ -297,7 +298,7 @@ def resolve_row(row, resolver, unknown=None):
     # warn = 直すべきこと、interp = 名前をどう解釈したかの報告（問題ではない）
     warn, sources, memos, interp = ([err] if err else []), ([as_is] if as_is else []), [], []
     base = {k: "" for k in RES_FIELDS} | {
-        k: row.get(k, "") for k in ("id", "lab_label", "label", "genotype")}
+        k: row.get(k, "") for k in ("id", "admin_label", "label", "genotype")}
     if err:
         return base | {"warnings": err}, warn, []
 
@@ -461,7 +462,7 @@ def simple_markers(s):
 
 def meaning(genotype, resolver):
     """遺伝型を解決した中身。書き方を変えても意味が同じかを照合するため。"""
-    out, _, _ = resolve_row({"id": "-", "lab_label": "", "label": "", "genotype": genotype},
+    out, _, _ = resolve_row({"id": "-", "admin_label": "", "label": "", "genotype": genotype},
                             resolver)
     key = []
     for arm in ("X", "2", "3", "4"):
@@ -491,7 +492,7 @@ def inventory_genotype(num, resolver=None):
     num = str(num).strip()
     plain = f"BDSC {num}"
     resolver = resolver or Resolver({num})
-    out, warn, _ = resolve_row({"id": "-", "lab_label": "", "label": "", "genotype": plain},
+    out, warn, _ = resolve_row({"id": "-", "admin_label": "", "label": "", "genotype": plain},
                                resolver)
     if warn:
         return plain
@@ -527,19 +528,21 @@ def inventory_with_bdsc(num):
     num = str(num).strip()
     pat = re.compile(r"\b" + re.escape(num) + r"\b")
     return [r for r in read_csv(INVENTORY)
-            if (r.get("label") or "").strip() == num
+            if (r.get("admin_label") or "").strip() == num
+            or (r.get("label") or "").strip() == num
             or pat.search(r.get("notes") or "") or pat.search(r.get("genotype") or "")]
 
 
 def append_inventory(entries):
-    """[{label, genotype, notes}] を inventory.csv の末尾に足して、足した行を返す。"""
+    """[{admin_label, label, genotype, notes}] を inventory.csv の末尾に足して、足した行を返す。"""
     rows = read_csv(INVENTORY)
     used = [int(m.group(1)) for r in rows
             if (m := re.fullmatch(r"INV(\d+)", (r.get("id") or "").strip()))]
     n, added = max(used, default=0), []
     for e in entries:
         n += 1
-        added.append({"id": f"INV{n:03d}", "lab_label": "", "label": e.get("label", ""),
+        added.append({"id": f"INV{n:03d}", "admin_label": e.get("admin_label", ""),
+                      "label": e.get("label", ""),
                       "genotype": e["genotype"], "made_by": "", "notes": e.get("notes", "")})
     rows += added
     with INVENTORY.open("w", encoding="utf-8-sig", newline="") as f:
@@ -564,7 +567,7 @@ def site_labels(sites, positions):
 
 
 def show(out, warn, interp=()):
-    tag = "/".join(x for x in (out["id"], out["label"], out["lab_label"]) if x)
+    tag = "/".join(x for x in (out["id"], out["label"], out["admin_label"]) if x)
     print(f"\n[{tag}] {out['genotype'][:86]}")
     if out["X"]:
         print(f"  第X: {out['X']}")
@@ -611,12 +614,12 @@ def main():
         import_labels(args.imp)
 
     if args.label:
-        rows = [{"id": "(試し)", "lab_label": "", "label": "", "genotype": args.label}]
+        rows = [{"id": "(試し)", "admin_label": "", "label": "", "genotype": args.label}]
     else:
         rows = read_csv(INVENTORY)
         if args.ids:
             only = {a.upper() for a in args.ids}
-            rows = [r for r in rows if r["id"].upper() in only or r.get("lab_label") in only]
+            rows = [r for r in rows if r["id"].upper() in only or r.get("admin_label") in only]
     if not rows:
         sys.exit("エラー: 対象の系統がありません。")
 
@@ -625,7 +628,7 @@ def main():
     bad, notes = [], []
     for r in rows:
         out, warn, interp = resolve_row(r, resolver, unknown)
-        tag = "/".join(x for x in (out["id"], out["label"], out["lab_label"]) if x)
+        tag = "/".join(x for x in (out["id"], out["label"], out["admin_label"]) if x)
         bad += [(tag, w) for w in warn]
         notes += [(tag, i) for i in interp]
         if not args.warn_only or warn:
