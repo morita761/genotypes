@@ -1,0 +1,15 @@
+# 既定ですべて除外し、公開するものだけを明示的に戻す。
+# こうしておけば、あとから増やした CSV やメモが事故で載ることがない。
+*
+
+!.gitignore
+!*.py
+!templates/
+!templates/**
+!README.md
+
+# 公開しないもの（上の「すべて除外」で既に対象だが、意図を残すために書く）
+# inventory.csv  custom_stocks.csv  bdsc_input.csv  bdsc_stocks.csv
+# crosses/  data/  site/
+__pycache__/
+*.pyc

@@ -1,0 +1,2 @@
+condition,variant,step,mother,father,select,result,status,notes
+例-cond,形態・行動,1,INV001,INV002,Cy・非Sp かつ Tb・非Sb,実験個体,準備可,3 段目 = 掛け合わせ。mother/father は inventory の id。select は選ぶ個体の見た目

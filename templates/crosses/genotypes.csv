@@ -1,0 +1,2 @@
+condition,variant,readout,parent,effector,recomb,status,goal,notes
+例-cond,形態・行動,形態・行動,INV001,INV002,0,準備可,w; A/CyO; B/TM6B,2 段目 = 最終遺伝型。読み出しごとに 1 行。goal は「X; 第2; 第3」。recomb は必要な組み換えの回数

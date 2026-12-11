@@ -1,0 +1,2 @@
+name,maker,site,chromosome,transgenes,delivered_genotype,order_date,notes
+例: MyGene-GFP,自作,,2R,例: MyGene-GFP,,,"BDSC に無い部品はここに登録する。site はランディングサイト名、ノックインなら空にして chromosome と notes に座位を書く"

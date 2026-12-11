@@ -1,0 +1,2 @@
+id,project,name,kind,pair,order,notes
+例-cond,例プロジェクト,例: 効果器なしの対照,対照,A → B,1,1 行 = 実験条件。kind は 本番 / 対照。pair は見ている結合
