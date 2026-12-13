@@ -77,7 +77,7 @@ def read(path):
 
 
 # 交配はこの 3 つのプロジェクトに分かれる。並べる順もこれ
-PROJECTS = ["PCP", "Rewiring", "Connectomics"]
+PROJECTS = ["PCP", "Rewiring", "Connectomics", "Mosaic"]
 
 
 def step_key(t):
@@ -297,7 +297,19 @@ dd{margin:0}
 .steps .gt2{min-width:0;font-size:11.5px;line-height:1.55}
 .vrow{background:var(--card);border:1px solid var(--line);border-radius:10px;
   padding:12px 14px;margin-bottom:8px}
-.vhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.vhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;
+  cursor:pointer;user-select:none}
+.vrow:hover{border-color:var(--accent)}
+.vhead:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+.caret{flex:0 0 auto;width:9px;height:9px;border-right:2px solid var(--mute);
+  border-bottom:2px solid var(--mute);transform:rotate(-45deg);margin-right:2px;
+  transition:transform .12s}
+.vrow.open .caret{transform:rotate(45deg)}
+.vrow:not(.open) .steps{display:none}
+.vrow.open{margin-bottom:6px}
+.lnk{background:none;border:0;color:var(--mute);font:inherit;font-size:12px;
+  cursor:pointer;padding:0 4px;text-decoration:underline;text-underline-offset:2px}
+.lnk:hover{color:var(--fg)}
 .vrow .steps td{border:0;border-top:1px solid var(--line);padding:5px 8px;background:none}
 .vrow .steps tr:first-child td{border-top:0}
 .empty{color:var(--mute);padding:30px 0}
@@ -337,7 +349,9 @@ dd{margin:0}
   <div id="virgin" hidden>
     <p class="sub" style="margin:0 0 16px">
       母に立つ系統を集めたもの。♀の合計は、その系統から採るバージンの数。
-      D の数字が同じ段は同じ日に立てられる。</p>
+      D の数字が同じ段は同じ日に立てられる。行を押すと、何に使うかが出る。
+      <button class="lnk" onclick="allVirgin(true)">全部開く</button>
+      <button class="lnk" onclick="allVirgin(false)">全部畳む</button></p>
     <div id="virginbody"></div></div>
 
 </main>
@@ -557,7 +571,8 @@ function drawVirgin(){
   DATA.virgins.forEach(v => {
     if(v.kind !== kind){ kind = v.kind;
       out.push(`<div class="sec"><h2>${esc(VKIND[kind])}</h2></div>`); }
-    out.push(`<div class="vrow"><div class="vhead">
+    out.push(`<div class="vrow"><div class="vhead" role="button" tabindex="0">
+      <span class="caret"></span>
       <span class="ct">♀ <span class="${v.sub ? "gt2 inl" : ""}">${esc(v.name)}</span>${
         v.sub ? `<span class="kindsub">${esc(v.sub)}</span>` : ""}</span>
       <span class="chip${v.kind === "none" ? " w" : ""}">♀ ${v.need}</span>
@@ -570,7 +585,22 @@ function drawVirgin(){
         <td class="vn2">♀ ${t.need}</td>
       </tr>`).join("")}</tbody></table></div>`);
   });
-  document.getElementById("virginbody").innerHTML = out.join("");
+  const body = document.getElementById("virginbody");
+  body.innerHTML = out.join("");
+  body.onclick = e => {
+    const h = e.target.closest(".vhead");
+    if(h) h.parentNode.classList.toggle("open");
+  };
+  body.onkeydown = e => {
+    if(e.key !== "Enter" && e.key !== " ") return;
+    const h = e.target.closest(".vhead");
+    if(h){ e.preventDefault(); h.parentNode.classList.toggle("open"); }
+  };
+}
+
+function allVirgin(open){
+  document.querySelectorAll("#virginbody .vrow")
+          .forEach(r => r.classList.toggle("open", open));
 }
 
 function count(){
