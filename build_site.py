@@ -113,49 +113,76 @@ def virgins(conds, names):
     # 「D2 の子」は、その段でできる遺伝型そのもの。名前の代わりにそれを出す
     made = {(c["id"], g["variant"], t["step"]): t["result"]
             for c in conds for g in c["gts"] for t in g["steps"]}
-    geno = {r["id"]: r["genotype"] for r in ck.read_csv(ck.INVENTORY)}
+    # 親は id でも呼び名でも書かれているので、どちらからも引けるようにする
+    geno = {}
+    for r in ck.read_csv(ck.INVENTORY):
+        for k in (r["id"], r["label"].strip(), r["admin_label"].strip()):
+            if k:
+                geno.setdefault(k, r["genotype"])
 
-    def homo_note(t):
+    def homo_note(t, cid, var):
         """注記のホモ指定が、母と父のどちらに掛かるか分かるなら付けて返す。"""
         n = t["notes"]
         if "ホモ" not in n:
             return ""
         part = n.split(" の第")[0] if " の第" in n else ""
-        if part:
-            if part in geno.get(t["mother"], ""):
-                return "♀ " + n
-            if part in geno.get(t["father"], ""):
-                return "♂ " + n
+        if not part:
+            return n
+
+        def gt(who):
+            # 「D2 の子」のような親は、その段でできる遺伝型を見る
+            if who in geno:
+                return geno[who]
+            if who.endswith("の子"):
+                return made.get((cid, var, who[:-3].strip()), "")
+            return ""
+
+        if part in gt(t["mother"]):
+            return "♀ " + n
+        if part in gt(t["father"]):
+            return "♂ " + n
         return n
+    picks = []           # どちらから採ってもよい段。選んでから採る
     for c in conds:
         for g in c["gts"]:
             if g["status"] in ("保留", "組めない"):
                 continue
+            v = g["variant"].split("（")[0]
+            # name はプロジェクト内で重なることがある（Connectomics は pair が本体）
+            title = c["pair"] or c["name"]
             for t in g["steps"]:
-                who = t["mother"]
-                kind = ("stock" if who in names else
-                        "bottle" if who.endswith("の子") else "none")
-                v = g["variant"].split("（")[0]
-                # name はプロジェクト内で重なることがある（Connectomics は pair が本体）
-                title = c["pair"] or c["name"]
-                # 交配の瓶は条件ごとに別物。系統名のものは条件をまたいで同じもの
-                key = f'{title}・{v} の {who}' if kind == "bottle" else who
-                if kind == "bottle":
-                    name = made.get((c["id"], g["variant"], who[:-3].strip()), who)
-                    sub = key
-                else:
-                    name, sub = names.get(who, who), ""
-                e = out.setdefault(key, {"name": name, "sub": sub, "kind": kind,
-                                         "need": 0, "steps": []})
                 need = int(t["need_f"] or NEED_F)
-                e["need"] += need
-                e["steps"].append({"where": f'{c["name"]}・{g["variant"].split("（")[0]}',
-                                   "step": t["step"], "need": need,
-                                   "instead": names.get(t["father"], t["father"])
-                                              if t["swap"] else "",
-                                   "homo": homo_note(t)})
+                homo = homo_note(t, c["id"], g["variant"])
+                # 入れ替え可なら、母にも父にもバージンが立ちうる
+                sides = [t["mother"], t["father"]] if t["swap"] else [t["mother"]]
+                if t["swap"]:
+                    picks.append({"where": f'{c["name"]}・{v}', "step": t["step"],
+                                  "need": need, "homo": homo,
+                                  "sides": [names.get(x, x) for x in sides]})
+                for i, who in enumerate(sides):
+                    kind = ("stock" if who in names else
+                            "bottle" if who.endswith("の子") else "none")
+                    # 交配の瓶は条件ごとに別物。系統名のものは条件をまたいで同じもの
+                    key = f'{title}・{v} の {who}' if kind == "bottle" else who
+                    if kind == "bottle":
+                        name = made.get((c["id"], g["variant"], who[:-3].strip()), who)
+                        sub = key
+                    else:
+                        name, sub = names.get(who, who), ""
+                    e = out.setdefault(key, {"name": name, "sub": sub, "kind": kind,
+                                             "need": 0, "opt": 0, "steps": []})
+                    e["opt" if t["swap"] else "need"] += need
+                    other = sides[1 - i] if t["swap"] else ""
+                    e["steps"].append({"where": f'{c["name"]}・{v}',
+                                       "step": t["step"], "need": need,
+                                       "instead": names.get(other, other),
+                                       "homo": homo})
     order = {"stock": 0, "bottle": 1, "none": 2}
-    return sorted(out.values(), key=lambda e: (order[e["kind"]], -e["need"]))
+    # 必ず採るものが先。全部「どちらでもよい」ものは後ろに回す
+    rows = sorted(out.values(),
+                  key=lambda e: (order[e["kind"]], e["need"] == 0, -e["need"], -e["opt"]))
+    picks.sort(key=lambda p: (p["where"], p["step"]))
+    return rows, picks
 
 
 def build():
@@ -163,8 +190,10 @@ def build():
     projects = PROJECTS + sorted({c.get("project", "") for c in cr} - set(PROJECTS) - {""})
     names = {r["id"]: (r["label"] or r["admin_label"] or r["id"])
              for r in ck.read_csv(ck.INVENTORY)}
+    vrows, vpicks = virgins(cr, names)
     data = {"inventory": inventory(), "conditions": cr, "sites": site_positions(),
-            "projects": projects, "names": names, "virgins": virgins(cr, names)}
+            "projects": projects, "names": names,
+            "virgins": vrows, "picks": vpicks}
     html = TEMPLATE.replace("/*DATA*/", json.dumps(data, ensure_ascii=False))
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(html, encoding="utf-8")
@@ -291,6 +320,37 @@ dd{margin:0}
 .vrow .steps .vn2{white-space:nowrap;font-weight:600;text-align:right;width:56px}
 .vrow .steps .either{white-space:normal;display:block;font-size:12px;margin-top:2px}
 .vrow .steps .homo{color:var(--warn);font-size:12px;margin-top:2px}
+.chip.o{background:none;border:1px dashed var(--line);color:var(--mute)}
+.vn2.opt{color:var(--mute);font-weight:400}
+.vhead.pk{cursor:default}
+.pk2 .pill{display:inline-block;border:1px solid var(--line);border-radius:6px;
+  padding:1px 8px;font-weight:600}
+.pk2 .or{color:var(--mute);font-size:12px;margin:0 7px}
+.steps.pk td{vertical-align:top}
+.steps.pk .pw{color:var(--mute);font-size:12px;margin-bottom:4px}
+.steps.pk .pill{display:block;border:0;border-radius:0;padding:1px 0 1px 15px;
+  overflow-wrap:anywhere;
+  position:relative;font-weight:600}
+.steps.pk .pill::before{content:"";position:absolute;left:1px;top:9px;width:6px;
+  height:6px;border:1px solid var(--mute);border-radius:50%}
+.prow{display:flex;gap:10px;align-items:flex-start;
+  padding:9px 2px;border-top:1px solid var(--line)}
+.prow:first-child{border-top:0}
+.pmain{flex:1 1 auto;min-width:0}
+.pn3{flex:0 0 auto;white-space:nowrap;font-size:13px;color:var(--mute)}
+.prow .pw{color:var(--mute);font-size:12px;margin-bottom:3px}
+.prow .pill{font-size:13px;font-weight:600;padding:1px 0 1px 15px;
+  position:relative;overflow-wrap:anywhere}
+.prow .pill::before{content:"";position:absolute;left:1px;top:8px;width:6px;height:6px;
+  border:1px solid var(--mute);border-radius:50%}
+.prow .homo{color:var(--warn);font-size:12px;margin-top:2px}
+.steps.pk{width:100%}
+.steps.pk td:first-child{width:auto;text-align:left}
+.steps.pk{box-sizing:border-box}
+.steps.pk td{padding:9px 8px;text-align:left;overflow-wrap:anywhere}
+.steps.pk td:last-child{width:1%;white-space:nowrap}
+.steps.pk .pill{white-space:normal;word-break:break-word}
+.sec h2 .lnk{margin-left:10px;font-weight:400}
 .gt2.inl{display:inline;font-size:12.5px;min-width:0}
 .vrow .steps td:last-child{white-space:nowrap;text-align:right;vertical-align:top}
 .steps td:first-child{font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -352,7 +412,7 @@ dd{margin:0}
       D の数字が同じ段は同じ日に立てられる。行を押すと、何に使うかが出る。
       <button class="lnk" onclick="allVirgin(true)">全部開く</button>
       <button class="lnk" onclick="allVirgin(false)">全部畳む</button></p>
-    <div id="virginbody"></div></div>
+    <div id="pickbody"></div><div id="virginbody"></div></div>
 
 </main>
 
@@ -565,7 +625,29 @@ function drawCross(){
 
 const VKIND = {stock: "系統の瓶から採る", bottle: "交配の瓶から採る（選りながら）",
                none: "まだ系統が無い"};
+function drawPicks(){
+  const open = document.getElementById("pickbody").classList.contains("open");
+  const rows = DATA.picks.map(p => `<div class="prow">
+      <div class="pmain"><div class="pw">${esc(p.step)} ・ ${esc(p.where)}</div>
+        ${p.sides.map(x => `<div class="pill">${esc(x)}</div>`).join("")}${
+        p.homo ? `<div class="homo">${esc(p.homo)}</div>` : ""}</div>
+      <div class="pn3">♀ ${p.need}</div></div>`).join("");
+  document.getElementById("pickbody").innerHTML = `
+    <div class="sec"><h2>どちらから採ってもよい段
+      <button class="lnk" onclick="togglePicks()">${open ? "畳む" : `${
+        DATA.picks.length} 段を開く`}</button></h2></div>
+    <p class="sub" style="margin:-6px 0 12px">♀♂ を入れ替えても同じ子ができる段。
+      片方だけ採ればよい。下の一覧では両方に数が入っているので、決めた側だけ数える。</p>
+    ${open ? `<div class="vrow open">${rows}</div>` : ""}`;
+}
+
+function togglePicks(){
+  document.getElementById("pickbody").classList.toggle("open");
+  drawPicks();
+}
+
 function drawVirgin(){
+  drawPicks();
   const out = [];
   let kind = null;
   DATA.virgins.forEach(v => {
@@ -575,14 +657,15 @@ function drawVirgin(){
       <span class="caret"></span>
       <span class="ct">♀ <span class="${v.sub ? "gt2 inl" : ""}">${esc(v.name)}</span>${
         v.sub ? `<span class="kindsub">${esc(v.sub)}</span>` : ""}</span>
-      <span class="chip${v.kind === "none" ? " w" : ""}">♀ ${v.need}</span>
+      ${v.need ? `<span class="chip${v.kind === "none" ? " w" : ""}">♀ ${v.need}</span>` : ""}
+      ${v.opt ? `<span class="chip o">選 ♀ ${v.opt}</span>` : ""}
       <span class="chip">${v.steps.length} 段</span></div>
       <table class="steps"><tbody>${v.steps.map(t => `<tr>
         <td>${esc(t.step)}</td>
         <td>${esc(t.where)}${t.homo ? `<div class="homo">${esc(t.homo)}</div>` : ""}${
           t.instead ? `<div class="either">${
             esc(t.instead)} から採ってもよい</div>` : ""}</td>
-        <td class="vn2">♀ ${t.need}</td>
+        <td class="vn2${t.instead ? " opt" : ""}">♀ ${t.need}</td>
       </tr>`).join("")}</tbody></table></div>`);
   });
   const body = document.getElementById("virginbody");
@@ -607,7 +690,7 @@ function count(){
   const inv = !document.getElementById("inv").hidden;
   const v = !document.getElementById("virgin").hidden;
   document.getElementById("count").textContent = v
-    ? `バージンを採る系統 ${DATA.virgins.filter(x => x.kind === "stock").length} 種`
+    ? `必ず ${DATA.virgins.filter(x => x.need).length} 種 ／ 選べる ${DATA.virgins.filter(x => !x.need && x.opt).length} 種`
     : inv ? `${invRows().length} / ${DATA.inventory.length} 系統`
           : `条件 ${crossRows().length} 件`;
 }
