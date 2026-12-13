@@ -77,7 +77,7 @@ def read(path):
 
 
 # 交配はこの 3 つのプロジェクトに分かれる。並べる順もこれ
-PROJECTS = ["PCP", "Rewiring", "Connectomics", "Mosaic"]
+PROJECTS = ["PCP", "Rewiring", "Connectomics"]
 
 
 def step_key(t):
