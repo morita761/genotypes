@@ -80,6 +80,15 @@ def read(path):
 PROJECTS = ["PCP", "Rewiring", "Connectomics"]
 
 
+def step_key(t):
+    """D1-1, D1-2, D2, D3 の順。D が同じものは同じ日に立てられる。"""
+    n = (t["step"] or "D0").lstrip("Dd").split("-")
+    try:
+        return (int(n[0]), int(n[1]) if len(n) > 1 else 1)
+    except ValueError:
+        return (0, 0)
+
+
 def crosses():
     """条件 → 最終遺伝型 → 掛け合わせ の 3 段にして返す。"""
     conds = read(CROSSES / "conditions.csv")
@@ -88,18 +97,74 @@ def crosses():
     for g in gts:
         g["steps"] = sorted((t for t in steps if t["condition"] == g["condition"]
                              and t["variant"] == g["variant"]),
-                            key=lambda t: int(t["step"] or 0))
+                            key=step_key)
     for c in conds:
         c["gts"] = [g for g in gts if g["condition"] == c["id"]]
     conds.sort(key=lambda c: int(c.get("order") or 0))
     return conds
 
 
+NEED_F = 10   # 1 回の交配に取るバージンの既定数
+
+
+def virgins(conds, names):
+    """母に立つものを集める。系統の瓶・交配の瓶・まだ無いもの の 3 つに分ける。"""
+    out = {}
+    # 「D2 の子」は、その段でできる遺伝型そのもの。名前の代わりにそれを出す
+    made = {(c["id"], g["variant"], t["step"]): t["result"]
+            for c in conds for g in c["gts"] for t in g["steps"]}
+    geno = {r["id"]: r["genotype"] for r in ck.read_csv(ck.INVENTORY)}
+
+    def homo_note(t):
+        """注記のホモ指定が、母と父のどちらに掛かるか分かるなら付けて返す。"""
+        n = t["notes"]
+        if "ホモ" not in n:
+            return ""
+        part = n.split(" の第")[0] if " の第" in n else ""
+        if part:
+            if part in geno.get(t["mother"], ""):
+                return "♀ " + n
+            if part in geno.get(t["father"], ""):
+                return "♂ " + n
+        return n
+    for c in conds:
+        for g in c["gts"]:
+            if g["status"] in ("保留", "組めない"):
+                continue
+            for t in g["steps"]:
+                who = t["mother"]
+                kind = ("stock" if who in names else
+                        "bottle" if who.endswith("の子") else "none")
+                v = g["variant"].split("（")[0]
+                # name はプロジェクト内で重なることがある（Connectomics は pair が本体）
+                title = c["pair"] or c["name"]
+                # 交配の瓶は条件ごとに別物。系統名のものは条件をまたいで同じもの
+                key = f'{title}・{v} の {who}' if kind == "bottle" else who
+                if kind == "bottle":
+                    name = made.get((c["id"], g["variant"], who[:-3].strip()), who)
+                    sub = key
+                else:
+                    name, sub = names.get(who, who), ""
+                e = out.setdefault(key, {"name": name, "sub": sub, "kind": kind,
+                                         "need": 0, "steps": []})
+                need = int(t["need_f"] or NEED_F)
+                e["need"] += need
+                e["steps"].append({"where": f'{c["name"]}・{g["variant"].split("（")[0]}',
+                                   "step": t["step"], "need": need,
+                                   "instead": names.get(t["father"], t["father"])
+                                              if t["swap"] else "",
+                                   "homo": homo_note(t)})
+    order = {"stock": 0, "bottle": 1, "none": 2}
+    return sorted(out.values(), key=lambda e: (order[e["kind"]], -e["need"]))
+
+
 def build():
     cr = crosses()
     projects = PROJECTS + sorted({c.get("project", "") for c in cr} - set(PROJECTS) - {""})
+    names = {r["id"]: (r["label"] or r["admin_label"] or r["id"])
+             for r in ck.read_csv(ck.INVENTORY)}
     data = {"inventory": inventory(), "conditions": cr, "sites": site_positions(),
-            "projects": projects}
+            "projects": projects, "names": names, "virgins": virgins(cr, names)}
     html = TEMPLATE.replace("/*DATA*/", json.dumps(data, ensure_ascii=False))
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(html, encoding="utf-8")
@@ -128,17 +193,18 @@ body{margin:0;background:var(--bg);color:var(--ink);
 header{position:sticky;top:0;z-index:5;background:rgba(250,249,247,.93);
   backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
 .wrap{max-width:1180px;margin:0 auto;padding:0 20px}
-header .wrap{display:flex;align-items:baseline;gap:22px;height:58px}
-h1{font-size:17px;margin:0;letter-spacing:.04em}
-nav{display:flex;gap:4px;margin-left:auto}
+header .wrap{display:flex;align-items:baseline;gap:16px;min-height:58px;flex-wrap:nowrap}
+h1{font-size:17px;margin:0;letter-spacing:.04em;white-space:nowrap}
+nav{display:flex;gap:4px;margin-left:auto;flex:0 0 auto}
 nav button{font:inherit;font-size:14px;border:0;background:none;color:var(--mute);
-  padding:7px 14px;border-radius:999px;cursor:pointer}
+  padding:7px 13px;border-radius:999px;cursor:pointer;white-space:nowrap}
 nav button.on{background:var(--ink);color:#fff}
 .proj{font:inherit;font-size:13px;border:1px solid var(--line);background:#fff;color:var(--mute);
   padding:5px 14px;border-radius:999px;cursor:pointer}
 .proj.on{background:var(--ink);border-color:var(--ink);color:#fff}
 main{padding:26px 0 70px}
 .sub{color:var(--mute);font-size:13px}
+header .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tools{display:flex;gap:10px;align-items:center;margin:0 0 16px}
 input[type=search]{font:inherit;padding:8px 12px;border:1px solid var(--line);
   border-radius:8px;background:#fff;width:300px}
@@ -219,6 +285,21 @@ dd{margin:0}
 .steps th,.steps td{padding:7px 9px;border:1px solid var(--line);background:#fff}
 .steps th{background:#f6f3ee}
 .steps td:first-child{text-align:center;color:var(--mute);width:34px}
+.steps .pn{font-weight:600}
+.steps .pn{min-width:150px}
+.steps .either{color:var(--mute);font-weight:400;white-space:nowrap}
+.vrow .steps .vn2{white-space:nowrap;font-weight:600;text-align:right;width:56px}
+.vrow .steps .either{white-space:normal;display:block;font-size:12px;margin-top:2px}
+.vrow .steps .homo{color:var(--warn);font-size:12px;margin-top:2px}
+.gt2.inl{display:inline;font-size:12.5px;min-width:0}
+.vrow .steps td:last-child{white-space:nowrap;text-align:right;vertical-align:top}
+.steps td:first-child{font-variant-numeric:tabular-nums;white-space:nowrap}
+.steps .gt2{min-width:0;font-size:11.5px;line-height:1.55}
+.vrow{background:var(--card);border:1px solid var(--line);border-radius:10px;
+  padding:12px 14px;margin-bottom:8px}
+.vhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.vrow .steps td{border:0;border-top:1px solid var(--line);padding:5px 8px;background:none}
+.vrow .steps tr:first-child td{border-top:0}
 .empty{color:var(--mute);padding:30px 0}
 </style>
 </head>
@@ -229,6 +310,7 @@ dd{margin:0}
   <nav>
     <button data-v="inv" class="on">系統</button>
     <button data-v="cross">交配</button>
+    <button data-v="virgin">バージン</button>
   </nav>
 </div></header>
 
@@ -251,6 +333,12 @@ dd{margin:0}
     <div class="tools" id="projs"></div>
     <div id="crossbody"></div>
   </div>
+
+  <div id="virgin" hidden>
+    <p class="sub" style="margin:0 0 16px">
+      母に立つ系統を集めたもの。♀の合計は、その系統から採るバージンの数。
+      D の数字が同じ段は同じ日に立てられる。</p>
+    <div id="virginbody"></div></div>
 
 </main>
 
@@ -369,13 +457,21 @@ const recombChip = n =>
 const opened = new Set();   /* 開いている条件 */
 const openedG = new Set();  /* 手順まで開いている最終遺伝型 */
 
+/* id は内部のもの。表には 呼び名 → 管理ラベル → id の順で出す */
+const nm = x => DATA.names[x] || x;
+
 function stepsTable(g){
   if(!g.steps.length) return "";
   return `<div class="scroll"><table class="steps"><thead><tr><th></th><th>♀</th><th>♂</th>
-    <th>選ぶ個体</th><th>できるもの</th></tr></thead><tbody>
-    ${g.steps.map(t => `<tr><td>${esc(t.step)}</td><td>${esc(t.mother)}</td>
-      <td>${esc(t.father)}</td><td>${esc(t.select)}</td>
-      <td>${esc(t.result)}${t.notes ? `<div class="note">${esc(t.notes)}</div>` : ""}</td>
+    <th>できるもの</th></tr></thead><tbody>
+    ${g.steps.map(t => `<tr><td>${esc(t.step)}</td><td class="pn">${
+        t.swap ? "♀ " + esc(nm(t.mother)) + " または " + esc(nm(t.father))
+               : "♀ " + esc(nm(t.mother))}</td>
+      <td class="pn">${
+        t.swap ? `<span class="either">♂ もう一方</span>`
+               : "♂ " + esc(nm(t.father))}</td>
+      <td><div class="gt2">${esc(t.result)}</div>${
+        t.notes ? `<div class="note">${esc(t.notes)}</div>` : ""}</td>
       </tr>`).join("")}
     </tbody></table></div>`;
 }
@@ -386,7 +482,7 @@ function gtBlock(g){
   const on = openedG.has(key);
   return `<div class="gt1">
     <div class="gh"><span class="vn">${esc(g.variant)}</span>
-      <span class="chip">${esc(g.parent)} × ${esc(g.effector)}</span>
+      <span class="chip">♀ ${esc(nm(g.parent))} × ♂ ${esc(nm(g.effector))}</span>
       ${recombChip(g.recomb)}${statusChip(g.status)}</div>
     <div class="gt2">${goalLines(g.goal)}</div>
     ${g.notes ? `<div class="note">${esc(g.notes)}</div>` : ""}
@@ -453,23 +549,48 @@ function drawCross(){
   });
 }
 
+const VKIND = {stock: "系統の瓶から採る", bottle: "交配の瓶から採る（選りながら）",
+               none: "まだ系統が無い"};
+function drawVirgin(){
+  const out = [];
+  let kind = null;
+  DATA.virgins.forEach(v => {
+    if(v.kind !== kind){ kind = v.kind;
+      out.push(`<div class="sec"><h2>${esc(VKIND[kind])}</h2></div>`); }
+    out.push(`<div class="vrow"><div class="vhead">
+      <span class="ct">♀ <span class="${v.sub ? "gt2 inl" : ""}">${esc(v.name)}</span>${
+        v.sub ? `<span class="kindsub">${esc(v.sub)}</span>` : ""}</span>
+      <span class="chip${v.kind === "none" ? " w" : ""}">♀ ${v.need}</span>
+      <span class="chip">${v.steps.length} 段</span></div>
+      <table class="steps"><tbody>${v.steps.map(t => `<tr>
+        <td>${esc(t.step)}</td>
+        <td>${esc(t.where)}${t.homo ? `<div class="homo">${esc(t.homo)}</div>` : ""}${
+          t.instead ? `<div class="either">${
+            esc(t.instead)} から採ってもよい</div>` : ""}</td>
+        <td class="vn2">♀ ${t.need}</td>
+      </tr>`).join("")}</tbody></table></div>`);
+  });
+  document.getElementById("virginbody").innerHTML = out.join("");
+}
+
 function count(){
   const inv = !document.getElementById("inv").hidden;
-  document.getElementById("count").textContent = inv
-    ? `${invRows().length} / ${DATA.inventory.length} 系統`
-    : `条件 ${crossRows().length} 件`;
+  const v = !document.getElementById("virgin").hidden;
+  document.getElementById("count").textContent = v
+    ? `バージンを採る系統 ${DATA.virgins.filter(x => x.kind === "stock").length} 種`
+    : inv ? `${invRows().length} / ${DATA.inventory.length} 系統`
+          : `条件 ${crossRows().length} 件`;
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
-  const inv = b.dataset.v === "inv";
-  document.getElementById("inv").hidden = !inv;
-  document.getElementById("cross").hidden = inv;
+  ["inv", "cross", "virgin"].forEach(k =>
+    document.getElementById(k).hidden = k !== b.dataset.v);
   count(); shut();
 });
 ["q","onlywarn","onlyrec"].forEach(id =>
   document.getElementById(id).addEventListener("input", drawInv));
 document.addEventListener("keydown", e => { if(e.key === "Escape") shut(); });
-drawInv(); drawProjs(); drawCross();
+drawInv(); drawProjs(); drawCross(); drawVirgin();
 </script>
 </body>
 </html>

@@ -1,2 +1,2 @@
-condition,variant,step,mother,father,select,result,status,notes
-例-cond,形態・行動,1,INV001,INV002,Cy・非Sp かつ Tb・非Sb,実験個体,準備可,3 段目 = 掛け合わせ。mother/father は inventory の id。select は選ぶ個体の見た目
+condition,variant,step,mother,father,swap,need_f,result,status,notes
+例-cond,形態・行動,D1,INV001,INV002,どちらでも,,w; A/CyO; B/TM6B,準備可,3 段目 = 掛け合わせ。step は D1 / D1-1 / D2（D が同じなら同じ日に立てられる）。swap が「どちらでも」なら♀♂を入れ替えてよい。need_f は空なら♀10。result はできる子の遺伝型
