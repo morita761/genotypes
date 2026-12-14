@@ -49,6 +49,7 @@ def inventory():
             "genotype": o["genotype"], "X": o["X"], "arms": arms,
             "unplaced": o.get("unplaced", ""), "sources": o.get("sources", ""),
             "recombinant": o.get("recombinant", ""), "notes": r.get("notes", ""),
+            "stocked": (r.get("stocked") or "済").strip(),
             "made_by": r.get("made_by", ""), "warn": warn, "interp": interp,
         })
     return out
@@ -107,7 +108,7 @@ def crosses():
 NEED_F = 10   # 1 回の交配に取るバージンの既定数
 
 
-def virgins(conds, names):
+def virgins(conds, names, stocked):
     """母に立つものを集める。系統の瓶・交配の瓶・まだ無いもの の 3 つに分ける。"""
     out = {}
     # 「D2 の子」は、その段でできる遺伝型そのもの。名前の代わりにそれを出す
@@ -160,7 +161,9 @@ def virgins(conds, names):
                                   "need": need, "homo": homo,
                                   "sides": [names.get(x, x) for x in sides]})
                 for i, who in enumerate(sides):
-                    kind = ("stock" if who in names else
+                    st = stocked.get(who, "")
+                    kind = ("stock" if st == "済" else
+                            "making" if st else
                             "bottle" if who.endswith("の子") else "none")
                     # 交配の瓶は条件ごとに別物。系統名のものは条件をまたいで同じもの
                     key = f'{title}・{v} の {who}' if kind == "bottle" else who
@@ -177,7 +180,7 @@ def virgins(conds, names):
                                        "step": t["step"], "need": need,
                                        "instead": names.get(other, other),
                                        "homo": homo})
-    order = {"stock": 0, "bottle": 1, "none": 2}
+    order = {"stock": 0, "bottle": 1, "making": 2, "none": 3}
     # 必ず採るものが先。全部「どちらでもよい」ものは後ろに回す
     rows = sorted(out.values(),
                   key=lambda e: (order[e["kind"]], e["need"] == 0, -e["need"], -e["opt"]))
@@ -190,7 +193,10 @@ def build():
     projects = PROJECTS + sorted({c.get("project", "") for c in cr} - set(PROJECTS) - {""})
     names = {r["id"]: (r["label"] or r["admin_label"] or r["id"])
              for r in ck.read_csv(ck.INVENTORY)}
-    vrows, vpicks = virgins(cr, names)
+    # 瓶がまだ無いものは、バージン取りでも「系統」として扱わない
+    stocked = {r["id"]: (r.get("stocked") or "済").strip()
+               for r in ck.read_csv(ck.INVENTORY)}
+    vrows, vpicks = virgins(cr, names, stocked)
     data = {"inventory": inventory(), "conditions": cr, "sites": site_positions(),
             "projects": projects, "names": names,
             "virgins": vrows, "picks": vpicks}
@@ -344,6 +350,9 @@ dd{margin:0}
 .prow .pill::before{content:"";position:absolute;left:1px;top:8px;width:6px;height:6px;
   border:1px solid var(--mute);border-radius:50%}
 .prow .homo{color:var(--warn);font-size:12px;margin-top:2px}
+tr.todo .lab{color:var(--mute)}
+.chip.s1{background:none;border:1px solid var(--accent);color:var(--accent)}
+.chip.s2{background:none;border:1px dashed var(--mute);color:var(--mute)}
 .steps.pk{width:100%}
 .steps.pk td:first-child{width:auto;text-align:left}
 .steps.pk{box-sizing:border-box}
@@ -392,6 +401,7 @@ dd{margin:0}
       <input type="search" id="q" placeholder="遺伝型・部品・id・呼び名で絞る">
       <label class="cb"><input type="checkbox" id="onlywarn"> 警告のあるものだけ</label>
       <label class="cb"><input type="checkbox" id="onlyrec"> 組み換え体だけ</label>
+      <label class="cb"><input type="checkbox" id="onlytodo"> まだ瓶が無いものだけ</label>
     </div>
     <div class="scroll"><table>
       <thead><tr>
@@ -448,9 +458,11 @@ function invRows(){
   const q = document.getElementById("q").value.trim().toLowerCase();
   const w = document.getElementById("onlywarn").checked;
   const r = document.getElementById("onlyrec").checked;
+  const t = document.getElementById("onlytodo").checked;
   return DATA.inventory.filter(x => {
     if(w && !x.warn.length) return false;
     if(r && !x.recombinant) return false;
+    if(t && x.stocked === "済") return false;
     if(!q) return true;
     return (x.id + " " + x.label + " " + x.admin_label + " " + x.genotype + " " +
             x.notes).toLowerCase().includes(q);
@@ -459,14 +471,17 @@ function invRows(){
 function drawInv(){
   const rows = invRows();
   document.getElementById("invbody").innerHTML = rows.map(x => `
-    <tr data-id="${x.id}" class="${sel===x.id?"sel":""}">
+    <tr data-id="${x.id}" class="${sel===x.id?"sel":""}${
+      x.stocked === "済" ? "" : " todo"}">
       <td class="id">${esc(x.id)}</td>
       <td><span class="lab">${esc(x.label || "")}</span>${
         x.admin_label ? `<div class="sub">${esc(x.admin_label)}</div>` : ""}</td>
       <td>${esc(x.X)}</td>
       <td>${armCell(x.arms["2"])}</td>
       <td>${armCell(x.arms["3"])}</td>
-      <td>${x.recombinant ? `<span class="chip">組 ${esc(x.recombinant)}</span> ` : ""}${
+      <td>${x.stocked === "済" ? "" : `<span class="chip s${
+        x.stocked === "作成中" ? "1" : "2"}">${esc(x.stocked)}</span> `}${
+        x.recombinant ? `<span class="chip">組 ${esc(x.recombinant)}</span> ` : ""}${
         x.warn.length ? `<span class="chip w">警告</span>` : ""}</td>
     </tr>`).join("") || `<tr><td colspan="6" class="empty">該当なし</td></tr>`;
   document.querySelectorAll("#invbody tr[data-id]").forEach(tr =>
@@ -624,7 +639,7 @@ function drawCross(){
 }
 
 const VKIND = {stock: "系統の瓶から採る", bottle: "交配の瓶から採る（選りながら）",
-               none: "まだ系統が無い"};
+               making: "まだ stock 化が済んでいない", none: "inventory にも無い"};
 function drawPicks(){
   const open = document.getElementById("pickbody").classList.contains("open");
   const rows = DATA.picks.map(p => `<div class="prow">
@@ -657,7 +672,7 @@ function drawVirgin(){
       <span class="caret"></span>
       <span class="ct">♀ <span class="${v.sub ? "gt2 inl" : ""}">${esc(v.name)}</span>${
         v.sub ? `<span class="kindsub">${esc(v.sub)}</span>` : ""}</span>
-      ${v.need ? `<span class="chip${v.kind === "none" ? " w" : ""}">♀ ${v.need}</span>` : ""}
+      ${v.need ? `<span class="chip${v.kind === "stock" ? "" : " w"}">♀ ${v.need}</span>` : ""}
       ${v.opt ? `<span class="chip o">選 ♀ ${v.opt}</span>` : ""}
       <span class="chip">${v.steps.length} 段</span></div>
       <table class="steps"><tbody>${v.steps.map(t => `<tr>
@@ -700,7 +715,7 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
     document.getElementById(k).hidden = k !== b.dataset.v);
   count(); shut();
 });
-["q","onlywarn","onlyrec"].forEach(id =>
+["q","onlywarn","onlyrec","onlytodo"].forEach(id =>
   document.getElementById(id).addEventListener("input", drawInv));
 document.addEventListener("keydown", e => { if(e.key === "Escape") shut(); });
 drawInv(); drawProjs(); drawCross(); drawVirgin();

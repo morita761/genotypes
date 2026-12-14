@@ -34,7 +34,8 @@ BDSC_STOCKS = HERE / "bdsc_stocks.csv"
 
 # 手で書く列。label = 自分の呼び名、genotype = 遺伝型、
 # admin_label = 管理ラベル（研究室のストック番号・BDSC 番号など、実物を探すための番号）
-INV_FIELDS = ["id", "admin_label", "label", "genotype", "made_by", "notes"]
+INV_FIELDS = ["id", "admin_label", "label", "stocked", "genotype", "made_by", "notes"]
+# stocked … stock 化が済んでいるか。済 / 作成中 / 未着手。空は 済 とみなす
 # 画面に出すだけの項目（ファイルには書き出さない）
 RES_FIELDS = ["id", "admin_label", "label", "genotype", "X", "chr2", "site2", "bal2",
               "chr3", "site3", "bal3", "chr4", "bal4", "unplaced", "sources",
