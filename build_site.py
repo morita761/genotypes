@@ -144,20 +144,24 @@ def virgins(conds, names, stocked):
             return "♂ " + n
         return n
     picks = []           # どちらから採ってもよい段。選んでから採る
+    # 条件の見出しは name。Connectomics のように name が重なるものだけ pair で呼ぶ
+    # （Rewiring は pair が 15 条件で共通なので、pair を優先すると区別が付かない）
+    dup = {c["name"] for c in conds if [x["name"] for x in conds].count(c["name"]) > 1}
+    label = {c["id"]: (c["pair"] or c["id"]) if c["name"] in dup else c["name"]
+             for c in conds}
     for c in conds:
         for g in c["gts"]:
             if g["status"] in ("保留", "組めない"):
                 continue
             v = g["variant"].split("（")[0]
-            # name はプロジェクト内で重なることがある（Connectomics は pair が本体）
-            title = c["pair"] or c["name"]
+            title = label[c["id"]]
             for t in g["steps"]:
                 need = int(t["need_f"] or NEED_F)
                 homo = homo_note(t, c["id"], g["variant"])
                 # 入れ替え可なら、母にも父にもバージンが立ちうる
                 sides = [t["mother"], t["father"]] if t["swap"] else [t["mother"]]
                 if t["swap"]:
-                    picks.append({"where": f'{c["name"]}・{v}', "step": t["step"],
+                    picks.append({"where": f"{title}・{v}", "step": t["step"],
                                   "need": need, "homo": homo,
                                   "sides": [names.get(x, x) for x in sides]})
                 for i, who in enumerate(sides):
@@ -165,18 +169,19 @@ def virgins(conds, names, stocked):
                     kind = ("stock" if st == "済" else
                             "making" if st else
                             "bottle" if who.endswith("の子") else "none")
-                    # 交配の瓶は条件ごとに別物。系統名のものは条件をまたいで同じもの
-                    key = f'{title}・{v} の {who}' if kind == "bottle" else who
+                    # 交配の瓶は条件・最終遺伝型・段ごとに別物。まとめないよう id で引く。
+                    # 系統名のものは条件をまたいで同じ瓶
+                    key = (c["id"], g["variant"], who) if kind == "bottle" else who
                     if kind == "bottle":
                         name = made.get((c["id"], g["variant"], who[:-3].strip()), who)
-                        sub = key
+                        sub = f"{title}・{v} の {who}"
                     else:
                         name, sub = names.get(who, who), ""
                     e = out.setdefault(key, {"name": name, "sub": sub, "kind": kind,
                                              "need": 0, "opt": 0, "steps": []})
                     e["opt" if t["swap"] else "need"] += need
                     other = sides[1 - i] if t["swap"] else ""
-                    e["steps"].append({"where": f'{c["name"]}・{v}',
+                    e["steps"].append({"where": f"{title}・{v}",
                                        "step": t["step"], "need": need,
                                        "instead": names.get(other, other),
                                        "homo": homo})
@@ -264,12 +269,9 @@ td.id{font-variant-numeric:tabular-nums;color:var(--mute);white-space:nowrap}
 .chip.ok{background:#e7f1e9;color:var(--ok)}
 .scroll{overflow-x:auto}
 .scroll table{min-width:840px}
-tr.alt td.id{padding-left:26px}
-tr.alt td{background:#fcfbf9}
 .gt2{font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;font-size:12px;
   line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;min-width:360px}
 .arm{color:var(--mute);font-family:inherit}
-tr.det>td{background:#fbf9f5;padding:16px 20px}
 .sec{margin:26px 0 10px;display:flex;align-items:baseline;gap:10px}
 .sec h2{font-size:15px;margin:0}
 .sec .pair{color:var(--mute);font-size:13px}
@@ -291,11 +293,6 @@ tr.det>td{background:#fbf9f5;padding:16px 20px}
 .more{font:inherit;font-size:12px;color:var(--accent);background:none;border:0;
   cursor:pointer;padding:6px 0 0}
 .more:hover{text-decoration:underline}
-.open-mark{color:var(--mute);font-size:11px}
-.cards{display:grid;gap:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
-.card h3{margin:0 0 4px;font-size:16px}
-.card.alt{margin-left:26px;border-style:dashed;background:#fcfbf9}
 .meta{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .gt{font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;font-size:12.5px;
   background:#f6f3ee;border-radius:8px;padding:10px 12px;overflow-x:auto;white-space:pre-wrap;
@@ -328,17 +325,6 @@ dd{margin:0}
 .vrow .steps .homo{color:var(--warn);font-size:12px;margin-top:2px}
 .chip.o{background:none;border:1px dashed var(--line);color:var(--mute)}
 .vn2.opt{color:var(--mute);font-weight:400}
-.vhead.pk{cursor:default}
-.pk2 .pill{display:inline-block;border:1px solid var(--line);border-radius:6px;
-  padding:1px 8px;font-weight:600}
-.pk2 .or{color:var(--mute);font-size:12px;margin:0 7px}
-.steps.pk td{vertical-align:top}
-.steps.pk .pw{color:var(--mute);font-size:12px;margin-bottom:4px}
-.steps.pk .pill{display:block;border:0;border-radius:0;padding:1px 0 1px 15px;
-  overflow-wrap:anywhere;
-  position:relative;font-weight:600}
-.steps.pk .pill::before{content:"";position:absolute;left:1px;top:9px;width:6px;
-  height:6px;border:1px solid var(--mute);border-radius:50%}
 .prow{display:flex;gap:10px;align-items:flex-start;
   padding:9px 2px;border-top:1px solid var(--line)}
 .prow:first-child{border-top:0}
@@ -353,12 +339,6 @@ dd{margin:0}
 tr.todo .lab{color:var(--mute)}
 .chip.s1{background:none;border:1px solid var(--accent);color:var(--accent)}
 .chip.s2{background:none;border:1px dashed var(--mute);color:var(--mute)}
-.steps.pk{width:100%}
-.steps.pk td:first-child{width:auto;text-align:left}
-.steps.pk{box-sizing:border-box}
-.steps.pk td{padding:9px 8px;text-align:left;overflow-wrap:anywhere}
-.steps.pk td:last-child{width:1%;white-space:nowrap}
-.steps.pk .pill{white-space:normal;word-break:break-word}
 .sec h2 .lnk{margin-left:10px;font-weight:400}
 .gt2.inl{display:inline;font-size:12.5px;min-width:0}
 .vrow .steps td:last-child{white-space:nowrap;text-align:right;vertical-align:top}
@@ -522,12 +502,9 @@ function openInv(id){
 }
 function shut(){ document.getElementById("panel").classList.remove("open"); sel=null; drawInv(); }
 
-const RANK = ["準備可", "系統待ち", "要発注", "保留", "組めない"];
-const worst = gs => gs.map(g => g.status)
-  .sort((x, y) => RANK.indexOf(y) - RANK.indexOf(x))[0] || "";
-const statusChip = s =>
-  `<span class="chip${s === "準備可" ? " ok"
-      : (s === "準備中" || s === "保留" ? "" : (s ? " w" : ""))}">${esc(s)}</span>`;
+/* 状態 → チップの色。準備可だけ緑、保留は素のまま、残りは注意色 */
+const statusCls = s => s === "準備可" ? " ok" : (s === "保留" || !s ? "" : " w");
+const statusChip = s => `<span class="chip${statusCls(s)}">${esc(s)}</span>`;
 const kindChip = k =>
   `<span class="chip${k === "対照" ? " ok" : ""}">${esc(k)}</span>`;
 
@@ -588,8 +565,7 @@ function condCard(c, byPair){
   /* 読み出しごとに状態を出す。片方だけ今日できる、が一覧で分かるように */
   const tags = c.gts.map(g => {
     const nm = (g.variant === g.readout ? g.readout : g.variant.split("（")[0]).trim();
-    const cls = g.status === "準備可" ? " ok" : (g.status === "保留" ? "" : " w");
-    return `<span class="chip${cls}">${esc(nm)} ${esc(g.status)}</span>`;
+    return `<span class="chip${statusCls(g.status)}">${esc(nm)} ${esc(g.status)}</span>`;
   });
   return `<div class="cond${on ? " on" : ""}" data-c="${esc(c.id)}">
     <div class="ct">${on ? "▾ " : "▸ "}${esc(title)}${
