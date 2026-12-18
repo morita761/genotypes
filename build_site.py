@@ -758,11 +758,16 @@ function gtBlock(g){
     ${on ? stepsTable(g) : ""}</div>`;
 }
 
-/* 1 段目: 条件。プロジェクトの中で変わらないほうは見出しに回す */
+/* 空白を除いて同じか。「MBON07→PPL106」と「MBON07 → PPL106」を同じものと見る */
+const same = (a, b) => (a || "").replace(/\s/g, "") === (b || "").replace(/\s/g, "");
+
+/* 1 段目: 条件 */
 function condCard(c, byPair){
   const on = opened.has(c.id);
-  const title = byPair ? c.pair : c.name;
-  const sub = byPair ? c.name : "";
+  /* 見出しは conditions.csv の呼び名。もとの長い名前と、条件ごとに違う pair は脇に回す */
+  const title = DATA.labels[c.id] || c.name;
+  const sub = [same(c.name, title) ? "" : c.name,
+               (byPair && !same(c.pair, title)) ? c.pair : ""].filter(Boolean).join(" ・ ");
   /* 読み出しごとに状態を出す。片方だけ今日できる、が一覧で分かるように */
   const tags = c.gts.map(g => {
     const nm = (g.variant === g.readout ? g.readout : g.variant.split("（")[0]).trim();
