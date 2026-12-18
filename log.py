@@ -37,7 +37,7 @@ def all_steps():
     conds = bs.crosses()
     label = bs.cond_labels(conds)
     return [(c["id"], g["variant"], t["step"],
-             f'{label[c["id"]]}・{g["variant"].split("（")[0]} / {t["step"]}')
+             f'{bs.where_of(label[c["id"]], g["variant"])} / {t["step"]}')
             for c in conds for g in c["gts"] for t in g["steps"]]
 
 

@@ -129,6 +129,16 @@ def crosses():
 NEED_F = 10   # 1 回の交配に取るバージンの既定数
 
 
+def where_of(title, variant):
+    """条件の呼び名と最終遺伝型の名前を繋ぐ。名前が空なら呼び名だけ。
+
+    条件に最終遺伝型が 1 つしか無いときは、名前が働かないので空にしてある。
+    そのまま繋ぐと「Side only・」と尻尾が残る。括弧の中は補足なので落とす。
+    """
+    v = (variant or "").split("（")[0].strip()
+    return f"{title}・{v}" if v else title
+
+
 def cond_labels(conds):
     """条件の短い呼び名。conditions.csv の label を使い、空なら今までどおり。
 
@@ -220,8 +230,7 @@ def read_log(conds):
                      "n": (r.get("n") or "").strip(),
                      "note": (r.get("note") or "").strip(),
                      "title": label.get(ref[0], ref[0]),
-                     "where": f"{label.get(ref[0], ref[0])}"
-                              f"・{ref[1].split('（')[0]}"})
+                     "where": where_of(label.get(ref[0], ref[0]), ref[1])})
     rows.sort(key=lambda r: r["at"])      # ファイルは書いた順。読むときに出来事の順へ
 
     closed = {(r["ref"], r["target"]) for r in rows if r["kind"] == "済" and r["target"]}
@@ -296,15 +305,15 @@ def virgins(conds, names, stocked):
         for g in c["gts"]:
             if g["status"] in ("保留", "組めない"):
                 continue
-            v = g["variant"].split("（")[0]
             title = label[c["id"]]
+            w = where_of(title, g["variant"])
             for t in g["steps"]:
                 need = int(t["need_f"] or NEED_F)
                 homo = homo_note(t, c["id"], g["variant"])
                 # 入れ替え可なら、母にも父にもバージンが立ちうる
                 sides = [t["mother"], t["father"]] if t["swap"] else [t["mother"]]
                 if t["swap"]:
-                    picks.append({"where": f"{title}・{v}", "step": t["step"],
+                    picks.append({"where": w, "step": t["step"],
                                   "need": need, "homo": homo,
                                   "sides": [names.get(x, x) for x in sides]})
                 for i, who in enumerate(sides):
@@ -317,14 +326,14 @@ def virgins(conds, names, stocked):
                     key = (c["id"], g["variant"], who) if kind == "bottle" else who
                     if kind == "bottle":
                         name = made.get((c["id"], g["variant"], who[:-3].strip()), who)
-                        sub = f"{title}・{v} の {who}"
+                        sub = f"{w} の {who}"
                     else:
                         name, sub = names.get(who, who), ""
                     e = out.setdefault(key, {"name": name, "sub": sub, "kind": kind,
                                              "need": 0, "opt": 0, "steps": []})
                     e["opt" if t["swap"] else "need"] += need
                     other = sides[1 - i] if t["swap"] else ""
-                    e["steps"].append({"where": f"{title}・{v}",
+                    e["steps"].append({"where": w,
                                        "step": t["step"], "need": need,
                                        "instead": names.get(other, other),
                                        "homo": homo})
@@ -771,7 +780,9 @@ function condCard(c, byPair){
   /* 読み出しごとに状態を出す。片方だけ今日できる、が一覧で分かるように */
   const tags = c.gts.map(g => {
     const nm = (g.variant === g.readout ? g.readout : g.variant.split("（")[0]).trim();
-    return `<span class="chip${statusCls(g.status)}">${esc(nm)} ${esc(g.status)}</span>`;
+    /* 名前が空なら状態だけ。空の札に先頭の空白を残さない */
+    return `<span class="chip${statusCls(g.status)}">${
+      nm ? esc(nm) + " " : ""}${esc(g.status)}</span>`;
   });
   return `<div class="cond${on ? " on" : ""}" data-c="${esc(c.id)}">
     <div class="ct">${on ? "▾ " : "▸ "}${esc(title)}${
@@ -974,8 +985,10 @@ function drawForm(){
   const cond = () => DATA.conditions.find(c => c.id === g("f_cond").value);
   const onVar = () => fill(g("f_step"),
     (cond().gts.find(x => x.variant === g("f_var").value)?.steps || []).map(t => t.step));
-  const onCond = () => { fill(g("f_var"),
-    cond().gts.filter(x => x.steps.length).map(x => x.variant)); onVar(); };
+  /* 最終遺伝型の名前は空のことがある。値は空のまま送り、見た目だけ読み出しで補う */
+  const onCond = () => { g("f_var").innerHTML = cond().gts
+    .filter(x => x.steps.length).map(x => `<option value="${esc(x.variant)}">${
+      esc(x.variant || x.readout || "（名前なし）")}</option>`).join(""); onVar(); };
   /* 時刻が要るのは white pupa だけ。温度が要るのは交配だけ */
   function onKind(){
     const wp = g("f_kind").value === "white pupa";
