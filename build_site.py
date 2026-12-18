@@ -1,4 +1,4 @@
-"""inventory.csv と crosses/ から、見るための 1 枚の HTML を作る。
+﻿"""inventory.csv と crosses/ から、見るための 1 枚の HTML を作る。
 
     python build_site.py          # site/index.html を作る
     python build_site.py --open   # 作ってからブラウザで開く
@@ -11,6 +11,7 @@ import csv
 import json
 import sys
 import webbrowser
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import check as ck
@@ -18,6 +19,26 @@ import check as ck
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "site" / "index.html"
 CROSSES = HERE / "crosses"
+LOG = CROSSES / "log.csv"
+# log.csv の列。target は「済」が、どの記録を閉じるかを指す
+LOG_FIELDS = ["at", "kind", "condition", "variant", "step", "n", "temp",
+              "apf", "note", "target"]
+
+# 記録の種類。これだけ。選り分けや完了といった段取りは追わない
+LOG_KINDS = ["交配", "white pupa", "済"]
+
+# white pupa（0h APF）から解剖までの時間。記録ごとに変えられる。これは既定値
+APF_H = 22
+
+# 25℃ で、瓶を立てた日から何日目か。日取りの目安を出すためだけのもの
+STAGES = [("幼虫が這い出す", 5), ("white pupa", 7), ("羽化", 10),
+          ("解剖できる成虫", 14), ("親を捨てる", 18)]
+COLD = 2.2          # 18℃ はおよそ 2 倍かかる
+VIAL_KEEP = 14      # 最後の目安から何日で一覧から消すか
+
+# 瓶からカレンダーに入れる「採りに行く期間」。STAGES の名前 → 25℃ で何日間。
+# ここに書いたものだけ ics に出る。18℃ では目安と同じだけ伸ばす
+WINDOWS = {"white pupa": 2, "羽化": 5}
 
 
 def split_parts(names, sites, poss):
@@ -108,8 +129,134 @@ def crosses():
 NEED_F = 10   # 1 回の交配に取るバージンの既定数
 
 
+def cond_labels(conds):
+    """条件の短い呼び名。conditions.csv の label を使い、空なら今までどおり。
+
+    label は実験そのものの呼び名（Cas9 Fz、mosaic fz-Fz など）。手で書く。
+    空のときは name が本体で、name が重なるものだけ pair で呼ぶ。Connectomics は
+    3 条件とも name が「強制シナプス形成」なので pair（MBON07 → PPL106）が本体。
+    逆に Rewiring は 15 条件とも pair が同じなので name でないと区別が付かない。
+    """
+    dup = {c["name"] for c in conds if [x["name"] for x in conds].count(c["name"]) > 1}
+    return {c["id"]: (c.get("label") or
+                      ((c["pair"] or c["id"]) if c["name"] in dup else c["name"]))
+            for c in conds}
+
+
+def parse_at(s):
+    """「2026-12-17 10:30」「2026-12-17T10:30」「2026-12-17」を受ける。"""
+    s = (s or "").strip().replace("T", " ")
+    for f in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(s, f)
+        except ValueError:
+            pass
+    return None
+
+
+def vial(r):
+    """交配の瓶 1 本。立てた日から先の目取りを並べる。
+
+    温度でまるごと伸び縮みするだけの、粗い目安。正確さより、いつ見に行くかが分かること。
+    """
+    k = COLD if r["temp"] == "18" else 1.0
+    marks = []
+    for name, d in STAGES:
+        day = round(d * k)
+        marks.append({"name": name, "day": day,
+                      "at": (r["at"] + timedelta(days=day)).strftime("%Y-%m-%d"),
+                      # 採りに行く期間。0 ならカレンダーに出さない
+                      "win": round(WINDOWS[name] * k) if name in WINDOWS else 0})
+    return {"where": r["where"], "title": r["title"], "step": r["ref"][2],
+            "condition": r["ref"][0], "variant": r["ref"][1],
+            "start": r["at"].strftime("%Y-%m-%d"), "temp": r["temp"] or "25",
+            # ✓ で閉じるときの鍵。white pupa と同じ形にそろえる
+            "key": r["at"].strftime("%Y-%m-%d %H:%M"),
+            "n": r["n"], "note": r["note"], "marks": marks,
+            "gone": (r["at"] + timedelta(days=marks[-1]["day"] + VIAL_KEEP)
+                     ).strftime("%Y-%m-%d")}
+
+
+def read_log(conds):
+    """crosses/log.csv を読み、解剖の予定と交配中の瓶にほぐす。
+
+    記録は足すだけ。状態の列は持たず、並べ直して読む。閉じるのは「済」1 種類で、
+    target にその記録の at を書く。
+    """
+    label = cond_labels(conds)
+    steps = {(c["id"], g["variant"], t["step"])
+             for c in conds for g in c["gts"] for t in g["steps"]}
+    rows, warn = [], []
+    for i, r in enumerate(read(LOG), 2):   # 2 行目から（1 行目は見出し）
+        at, kind = parse_at(r.get("at")), (r.get("kind") or "").strip()
+        ref = (r.get("condition", "").strip(), r.get("variant", "").strip(),
+               r.get("step", "").strip())
+        if at is None:
+            warn.append(f"log.csv {i} 行目: 日時 {r.get('at')!r} が読めない")
+            continue
+        if kind not in LOG_KINDS:
+            warn.append(f"log.csv {i} 行目: 種類 {kind!r} は使わない"
+                        f"（{' / '.join(LOG_KINDS)}）")
+            continue
+        if ref not in steps:
+            warn.append(f"log.csv {i} 行目: {'/'.join(ref)} という段は無い")
+            continue
+        apf = (r.get("apf") or "").strip()
+        if apf:
+            try:
+                apf = float(apf)
+                if not 0 < apf <= 240:
+                    raise ValueError
+            except ValueError:
+                warn.append(f"log.csv {i} 行目: 解剖までの時間 {apf!r} は "
+                            f"0 より大きい 240 以下の数で")
+                continue
+        rows.append({"at": at, "kind": kind, "ref": ref,
+                     "apf": apf if apf else APF_H,
+                     "target": (r.get("target") or "").strip(),
+                     "temp": (r.get("temp") or "").strip(),
+                     # 時刻まで書いてあったか。日付だけの記録に 00:00 を足して見せない
+                     "timed": len((r.get("at") or "").strip()) > 10,
+                     "n": (r.get("n") or "").strip(),
+                     "note": (r.get("note") or "").strip(),
+                     "title": label.get(ref[0], ref[0]),
+                     "where": f"{label.get(ref[0], ref[0])}"
+                              f"・{ref[1].split('（')[0]}"})
+    rows.sort(key=lambda r: r["at"])      # ファイルは書いた順。読むときに出来事の順へ
+
+    closed = {(r["ref"], r["target"]) for r in rows if r["kind"] == "済" and r["target"]}
+    dissect, vials = [], []
+    for r in rows:
+        if (r["ref"], r["at"].strftime("%Y-%m-%d %H:%M")) in closed:
+            continue                      # ✓ が付いている
+        if r["kind"] == "white pupa":
+            due = r["at"] + timedelta(hours=r["apf"])
+            dissect.append({"where": r["where"], "title": r["title"],
+                            "step": r["ref"][2],
+                            "condition": r["ref"][0], "variant": r["ref"][1],
+                            "picked": r["at"].strftime("%Y-%m-%d %H:%M"),
+                            "due": due.strftime("%Y-%m-%d %H:%M"),
+                            "apf": f"{r['apf']:g}",
+                            "n": r["n"], "note": r["note"]})
+        elif r["kind"] == "交配":
+            vials.append(vial(r))
+    dissect.sort(key=lambda d: d["due"])
+    vials.sort(key=lambda v: v["start"], reverse=True)
+
+    def out(r):
+        return {"at": r["at"].strftime("%Y-%m-%d %H:%M" if r["timed"] else "%Y-%m-%d"),
+                "kind": r["kind"], "where": r["where"], "step": r["ref"][2],
+                "n": r["n"], "note": r["note"]}
+
+    return {"dissect": dissect, "vials": vials, "apf": APF_H, "windows": WINDOWS,
+            "recent": [out(r) for r in reversed(rows)][:40],
+            "total": len(rows), "warn": warn}
+
+
 def virgins(conds, names, stocked):
-    """母に立つものを集める。系統の瓶・交配の瓶・まだ無いもの の 3 つに分ける。"""
+    """母に立つものを集める。系統の瓶・交配の瓶・まだ無いもの の 3 つに分ける。
+
+    """
     out = {}
     # 「D2 の子」は、その段でできる遺伝型そのもの。名前の代わりにそれを出す
     made = {(c["id"], g["variant"], t["step"]): t["result"]
@@ -144,11 +291,7 @@ def virgins(conds, names, stocked):
             return "♂ " + n
         return n
     picks = []           # どちらから採ってもよい段。選んでから採る
-    # 条件の見出しは name。Connectomics のように name が重なるものだけ pair で呼ぶ
-    # （Rewiring は pair が 15 条件で共通なので、pair を優先すると区別が付かない）
-    dup = {c["name"] for c in conds if [x["name"] for x in conds].count(c["name"]) > 1}
-    label = {c["id"]: (c["pair"] or c["id"]) if c["name"] in dup else c["name"]
-             for c in conds}
+    label = cond_labels(conds)
     for c in conds:
         for g in c["gts"]:
             if g["status"] in ("保留", "組めない"):
@@ -201,10 +344,11 @@ def build():
     # 瓶がまだ無いものは、バージン取りでも「系統」として扱わない
     stocked = {r["id"]: (r.get("stocked") or "済").strip()
                for r in ck.read_csv(ck.INVENTORY)}
+    now = read_log(cr)
     vrows, vpicks = virgins(cr, names, stocked)
     data = {"inventory": inventory(), "conditions": cr, "sites": site_positions(),
-            "projects": projects, "names": names,
-            "virgins": vrows, "picks": vpicks}
+            "projects": projects, "names": names, "labels": cond_labels(cr),
+            "virgins": vrows, "picks": vpicks, "now": now}
     html = TEMPLATE.replace("/*DATA*/", json.dumps(data, ensure_ascii=False))
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(html, encoding="utf-8")
@@ -212,7 +356,10 @@ def build():
     bad = sum(len(r["warn"]) for r in inv)
     by = "、".join(f"{k} {sum(1 for p in cr if p.get('project') == k)}"
                   for k in projects)
-    print(f"{len(inv)} 系統 / 交配 {len(cr)} 件（{by}）/ 警告 {bad} 件 -> {OUT}")
+    note = (f" / 記録 {now['total']} 件" if now["total"] else "")
+    print(f"{len(inv)} 系統 / 交配 {len(cr)} 件（{by}）{note} / 警告 {bad} 件 -> {OUT}")
+    for w in now["warn"]:
+        print(f"  ! {w}")
     return OUT
 
 
@@ -362,6 +509,51 @@ tr.todo .lab{color:var(--mute)}
 .vrow .steps td{border:0;border-top:1px solid var(--line);padding:5px 8px;background:none}
 .vrow .steps tr:first-child td{border-top:0}
 .empty{color:var(--mute);padding:30px 0}
+.ev{background:var(--card);border:1px solid var(--line);border-radius:10px;
+  padding:12px 14px;margin-bottom:8px;display:flex;gap:14px;align-items:flex-start;
+  flex-wrap:wrap}
+.ev.old{opacity:.5}
+.evm{flex:1 1 260px;min-width:0}
+.evw{font-weight:600;overflow-wrap:anywhere}
+.evt{color:var(--mute);font-size:12px;margin-top:3px;overflow-wrap:anywhere}
+.evr{flex:0 0 auto;text-align:right;display:flex;flex-direction:column;
+  align-items:flex-end;gap:5px}
+.cd{font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}
+.cd b{font-weight:600}
+.rec{background:var(--card);border:1px solid var(--line);border-radius:10px;
+     padding:12px 12px 8px;margin-bottom:10px}
+.recr{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+.rec select,.rec input{font:inherit;font-size:13px;padding:5px 7px;color:var(--ink);
+     border:1px solid var(--line);border-radius:6px;background:var(--bg);max-width:100%}
+.rec input.sm{width:4.5em}
+.rec input.gr{flex:1 1 9em;min-width:7em}
+.rec button.go{font:inherit;font-size:13px;padding:6px 14px;border:0;cursor:pointer;
+     border-radius:6px;background:var(--accent);color:#fff}
+.rec button.go:disabled{opacity:.5;cursor:default}
+.recmsg{color:var(--mute);font-size:12px;min-height:1.2em}
+.rec .unit{font-size:12.5px;color:var(--mute);white-space:nowrap}
+.rec .unit input{margin:0 3px}
+.recmsg.bad{color:var(--warn)}
+.bar{position:relative;height:6px;border-radius:3px;background:var(--chip);
+     margin:12px 0 7px}
+.bar .fill{position:absolute;left:0;top:0;bottom:0;border-radius:3px;
+     background:var(--accent);opacity:.6}
+.bar i{position:absolute;top:-4px;width:2px;height:14px;background:var(--line)}
+.bar i.hit{background:var(--accent)}
+.bar i.now{width:3px;height:18px;top:-6px;background:var(--warn)}
+.marks{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11.5px;color:var(--mute)}
+.marks span.was{opacity:.45}
+.marks span.next{color:var(--ink);font-weight:600}
+.vial{display:block}
+.vialh{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
+.vialh .evw{flex:1 1 auto}
+.vialh .cd{color:var(--mute)}
+.log{width:100%;table-layout:fixed}
+.log td{font-size:12.5px;padding:6px 8px;vertical-align:top;overflow-wrap:anywhere}
+.log td.when{width:6.2em;overflow-wrap:normal}
+.log td.kd{width:6.5em}
+.log td.when{white-space:nowrap;color:var(--mute);font-variant-numeric:tabular-nums}
+.log td.kd{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -372,6 +564,7 @@ tr.todo .lab{color:var(--mute)}
     <button data-v="inv" class="on">系統</button>
     <button data-v="cross">交配</button>
     <button data-v="virgin">バージン</button>
+    <button data-v="now">いま</button>
   </nav>
 </div></header>
 
@@ -403,6 +596,14 @@ tr.todo .lab{color:var(--mute)}
       <button class="lnk" onclick="allVirgin(true)">全部開く</button>
       <button class="lnk" onclick="allVirgin(false)">全部畳む</button></p>
     <div id="pickbody"></div><div id="virginbody"></div></div>
+
+  <div id="now" hidden>
+    <p class="sub" style="margin:0 0 16px">
+      いつ解剖に行くか、立てた瓶がいつごろ使えるか。目安なので、細かい進み具合は追わない。
+      <span id="nowhow"></span></p>
+    <div id="nowform"></div>
+    <div id="nowbody"></div>
+  </div>
 
 </main>
 
@@ -672,29 +873,297 @@ function drawVirgin(){
   };
 }
 
+/* ───── いま ───── */
+/* 同じ index.html を 2 通りの開き方で使う。二重起動の話ではなく、開き方の話。
+   ・ そのまま開く（file:）  … 読むだけ。通信しないので書く口は出さない
+   ・ python serve.py 越し（http:）… 記録のフォームと ✓ が出る */
+const CAN_WRITE = location.protocol === "http:";
+let DS = [], VS = [];
+
+/* 書くのはこの 2 つだけ。閉じるのは ✓（種類は「済」） */
+const KINDS = [["交配", "交配の瓶を立てた"], ["white pupa", "white pupa（0h APF）"]];
+
+const CRLF = String.fromCharCode(13, 10);
+const toDate = s => new Date(s.replace(" ", "T"));
+const pad = n => String(n).padStart(2, "0");
+const stamp = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${
+  pad(d.getHours())}${pad(d.getMinutes())}00`;
+/* DTSTAMP だけは UTC。予定そのものは時刻帯を書かず、読み込んだ側の時刻帯で入れる */
+const utcStamp = d => d.toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
+
+/* 締切は壁時計で出す。残り時間は数えない（22 時間の仕事に秒針は要らないし、
+   記録は後から書くものなので、開いた瞬間に赤くなっても意味を持たない）。
+   今日・明日だけ名前で呼び、過ぎたものは薄くして下に送る。開いた時に 1 回決める */
+const WD = ["日", "月", "火", "水", "木", "金", "土"];
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const md = s => `${+s.slice(5, 7)}/${+s.slice(8, 10)}`;
+function dayName(s){
+  const t = new Date(), m = new Date(); m.setDate(m.getDate() + 1);
+  const day = s.slice(0, 10);
+  if(day === ymd(t)) return "今日";
+  if(day === ymd(m)) return "明日";
+  return `${md(s)}（${WD[toDate(s).getDay()]}）`;
+}
+const past = s => toDate(s) < new Date();
+/* 日付だけで数える。瓶の話に時刻は要らない */
+const dayNo = s => Math.floor((new Date(ymd(new Date())) - new Date(s)) / 86400000);
+
+async function send(body, path){
+  const m = document.getElementById("f_msg"), go = document.getElementById("f_go");
+  if(m){ m.textContent = "書いています…"; m.className = "recmsg"; }
+  if(go) go.disabled = true;
+  try{
+    const r = await fetch(path || "/api/log", {method: "POST",
+      headers: {"Content-Type": "application/json", "X-Genotypes": "1"},
+      body: JSON.stringify(body)});
+    const j = await r.json();
+    if(!j.ok) throw new Error(j.error || "書けなかった");
+    /* 作り直したものを読み直す。溜め込まれた古い頁が出ないよう、別の住所にして取り直す */
+    location.replace(location.pathname + "?r=" + Date.now() + "#now");
+  }catch(e){
+    if(go) go.disabled = false;
+    if(m){ m.textContent = "× " + e.message; m.className = "recmsg bad"; }
+    else alert("書けなかった: " + e.message);
+  }
+}
+/* ✓。閉じたい記録の at を target に書くだけ。押した時刻は残さない */
+const shutRec = (x, at) => send({kind: "済", condition: x.condition,
+                                 variant: x.variant, step: x.step, target: at});
+function undoLast(){
+  if(confirm("直前の記録を 1 件取り消します。よろしいですか？")) send({}, "/api/undo");
+}
+
+/* 打たずに選ぶ。INV は steps.csv の母から引くので、どこにも出てこない */
+function drawForm(){
+  const how = document.getElementById("nowhow");
+  if(!CAN_WRITE){
+    how.innerHTML = "記録するなら <code>python serve.py</code>。";
+    return;
+  }
+  how.textContent = "";
+  const cs = DATA.conditions.filter(c => c.gts.some(g => g.steps.length));
+  document.getElementById("nowform").innerHTML = `<div class="rec">
+    <div class="recr">
+      <select id="f_kind">${KINDS.map(k =>
+        `<option value="${esc(k[0])}">${esc(k[1])}</option>`).join("")}</select>
+      <select id="f_cond">${cs.map(c =>
+        `<option value="${esc(c.id)}">${esc(DATA.labels[c.id] || c.id)}</option>`
+        ).join("")}</select>
+      <select id="f_var"></select><select id="f_step"></select>
+    </div>
+    <div class="recr">
+      <input type="date" id="f_date"><input type="time" id="f_time">
+      <span class="unit" id="f_apfl">解剖まで
+        <input id="f_apf" class="sm" value="${DATA.now.apf}">h</span>
+      <select id="f_temp"><option value="25">25℃</option>
+        <option value="18">18℃</option></select>
+      <input id="f_n" class="sm" placeholder="数">
+      <input id="f_note" class="gr" placeholder="ひとこと">
+      <button class="go" id="f_go">記録する</button>
+    </div>
+    <div class="recmsg" id="f_msg"></div></div>`;
+
+  const g = id => document.getElementById(id);
+  const fill = (s, xs) => s.innerHTML = xs.map(x =>
+    `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+  const cond = () => DATA.conditions.find(c => c.id === g("f_cond").value);
+  const onVar = () => fill(g("f_step"),
+    (cond().gts.find(x => x.variant === g("f_var").value)?.steps || []).map(t => t.step));
+  const onCond = () => { fill(g("f_var"),
+    cond().gts.filter(x => x.steps.length).map(x => x.variant)); onVar(); };
+  /* 時刻が要るのは white pupa だけ。温度が要るのは交配だけ */
+  function onKind(){
+    const wp = g("f_kind").value === "white pupa";
+    g("f_time").hidden = !wp;
+    g("f_apfl").hidden = !wp;
+    g("f_temp").hidden = wp;
+    g("f_n").placeholder = wp ? "匹" : "本";
+  }
+  g("f_cond").onchange = onCond; g("f_var").onchange = onVar;
+  g("f_kind").onchange = onKind;
+  const t = new Date();
+  g("f_date").value = ymd(t);
+  g("f_time").value = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
+  onCond(); onKind();
+  g("f_go").onclick = () => send({
+    kind: g("f_kind").value, condition: g("f_cond").value, variant: g("f_var").value,
+    step: g("f_step").value, date: g("f_date").value,
+    time: g("f_time").hidden ? "" : g("f_time").value,
+    apf: g("f_apfl").hidden ? "" : g("f_apf").value.trim(),
+    temp: g("f_temp").hidden ? "" : g("f_temp").value,
+    n: g("f_n").value.trim(), note: g("f_note").value.trim()});
+}
+
+/* ics は Google カレンダーが読める素のテキスト。時刻帯を書かない「浮いた時刻」で出すので、
+   読み込んだカレンダー側の時刻帯で入る。UID を固定してあるので、入れ直すと上書きになる */
+const icsText = s => (s ?? "").toString()
+  .replace(/\\/g, "\\\\").replace(/[;,]/g, c => "\\" + c);
+/* 中身の改行は「\n」の 2 文字で書く。生の改行を入れると、そこで行が切れて壊れる */
+const icsBody = (...xs) => xs.filter(Boolean).map(icsText).join("\\n");
+function icsEvent(d){
+  const st = toDate(d.due), en = new Date(st.getTime() + 60 * 60000);
+  const uid = (d.condition + "-" + d.step + "-" + d.picked).replace(/[^\w-]/g, "");
+  return ["BEGIN:VEVENT", "UID:" + uid + "@genotypes",
+    "DTSTAMP:" + utcStamp(new Date()),
+    "DTSTART:" + stamp(st), "DTEND:" + stamp(en),
+    /* 件名は短く。カレンダーの升目に収まらないと何の予定か読めない */
+    "SUMMARY:" + icsText(`解剖 ${d.apf}h ・ ${d.title} / ${d.step}`),
+    "DESCRIPTION:" + icsBody(`${d.where} / ${d.step}`,
+      `white pupa ${d.picked}${d.n ? " ・ " + d.n + " 匹" : ""}`, d.note),
+    "BEGIN:VALARM", "TRIGGER:-PT30M", "ACTION:DISPLAY",
+    "DESCRIPTION:" + icsText("解剖 30 分前"), "END:VALARM", "END:VEVENT"].join(CRLF);
+}
+function icsFile(events){
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//genotypes//JP",
+          "CALSCALE:GREGORIAN", ...events, "END:VCALENDAR"].join(CRLF) + CRLF;
+}
+function saveIcs(events, name){
+  if(!events.length) return;
+  const a = document.createElement("a");
+  a.href = "data:text/calendar;charset=utf-8," + encodeURIComponent(icsFile(events));
+  a.download = name;
+  a.click();
+}
+function saveDissect(i){
+  const ds = i < 0 ? DS : [DS[i]];
+  saveIcs(ds.map(icsEvent), i < 0 ? "dissection.ics"
+    : `dissection-${ds[0].step}-${ds[0].due.slice(0, 10)}.ics`);
+}
+
+/* 瓶から「採りに行く期間」。WINDOWS に書いた目安を丸一日の予定で出す。
+   DTEND は入らない日を指すので、2 日間なら開始日 +2 日を書く */
+const dayStr = s => s.replace(/-/g, "");
+function vialEvents(v){
+  return v.marks.filter(m => m.win > 0).map(m => {
+    const en = new Date(m.at + "T00:00:00");
+    en.setDate(en.getDate() + m.win);
+    /* 名前は日本語だと \w で全部落ちて重なるので、何日目かで区別する */
+    const uid = (v.condition + "-" + v.step + "-" + v.start + "-d" + m.day)
+      .replace(/[^\w-]/g, "");
+    return ["BEGIN:VEVENT", "UID:" + uid + "@genotypes",
+      "DTSTAMP:" + utcStamp(new Date()),
+      "DTSTART;VALUE=DATE:" + dayStr(m.at), "DTEND;VALUE=DATE:" + dayStr(ymd(en)),
+      "SUMMARY:" + icsText(`${m.name} ・ ${v.title} / ${v.step}`),
+      "DESCRIPTION:" + icsBody(`${v.where} / ${v.step}`,
+        `${v.start} に立てた瓶（${v.temp}℃${v.n ? "・" + v.n + " 本" : ""}）の ${
+          m.day} 日目から ${m.win} 日間`, v.note),
+      "BEGIN:VALARM", "TRIGGER;RELATED=START:PT9H", "ACTION:DISPLAY",
+      "DESCRIPTION:" + icsText(m.name), "END:VALARM", "END:VEVENT"].join(CRLF);
+  });
+}
+function saveVial(i){
+  const vs = i < 0 ? VS : [VS[i]];
+  saveIcs(vs.flatMap(vialEvents),
+    i < 0 ? "vials.ics" : `vial-${vs[0].step}-${vs[0].start}.ics`);
+}
+
+/* 瓶 1 本。立てた日からの目取りを帯にする */
+function vialCard(v, i){
+  const d = dayNo(v.start), span = v.marks[v.marks.length - 1].day || 1;
+  const next = v.marks.find(m => m.day > d);
+  const cur = [...v.marks].reverse().find(m => m.day <= d);
+  const at = Math.max(0, Math.min(100, d / span * 100));
+  return `<div class="ev vial">
+    <div class="vialh"><div class="evw">${esc(v.where)} / ${esc(v.step)}</div>
+      <div class="cd">${esc(md(v.start))} 立てた ・ ${d} 日目${
+        v.temp === "18" ? " ・ 18℃" : ""}${v.n ? ` ・ ${esc(v.n)} 本` : ""}</div>
+      <button class="lnk" onclick="saveVial(${i})">ics</button>${
+      CAN_WRITE ? `<button class="lnk" onclick="shutVial(${i})">片付けた ✓</button>` : ""}
+    </div>
+    ${v.note ? `<div class="evt">${esc(v.note)}</div>` : ""}
+    <div class="bar"><div class="fill" style="width:${at}%"></div>${
+      v.marks.map(m => `<i class="${m.day <= d ? "hit" : ""}" style="left:${
+        m.day / span * 100}%"></i>`).join("")}<i class="now" style="left:${at}%"></i></div>
+    <div class="marks">${v.marks.map(m => `<span class="${
+      m.day <= d ? "was" : (m === next ? "next" : "")}">${esc(m.name)} ${
+      esc(md(m.at))}${m.win > 1 ? `〜${esc(m.win)}日` : ""}</span>`).join("")}</div>
+    <div class="evt">${cur ? `いまは「${esc(cur.name)}」を過ぎたころ` : "まだ産卵中"}${
+      next ? ` ・ つぎは ${esc(next.name)}（${
+        next.day - d === 0 ? "今日" : `あと ${next.day - d} 日`}）` : " ・ 目安は終わり"}</div>
+  </div>`;
+}
+function shutVial(i){
+  const v = VS[i];
+  if(confirm(`${v.where} / ${v.step}（${md(v.start)} 立てた）を一覧から外します。`))
+    shutRec(v, v.key);
+}
+
+function drawNow(){
+  const n = DATA.now, out = [];
+  if(n.warn.length)
+    out.push(`<div class="sec"><h2>記録の直すべきこと</h2></div>` +
+      n.warn.map(w => `<div class="warn">! ${esc(w)}</div>`).join(""));
+
+  /* 過ぎたものを下に。同じ側では締切の早い順 */
+  DS = n.dissect.slice().sort((a, b) =>
+    (past(a.due) - past(b.due)) || (a.due < b.due ? -1 : 1));
+  out.push(`<div class="sec"><h2>解剖の予定</h2>${
+    DS.length > 1 ? `<button class="lnk" onclick="saveDissect(-1)">${
+      DS.length} 件まとめて ics</button>` : ""}</div>`);
+  out.push(DS.length ? DS.map((d, i) => `<div class="ev${past(d.due) ? " old" : ""}">
+      <div class="evm"><div class="evw">${esc(d.where)} / ${esc(d.step)}</div>
+        <div class="evt">white pupa ${esc(d.picked)} の ${esc(d.apf)}h 後${
+          d.n ? ` ・ ${esc(d.n)} 匹` : ""}${d.note ? ` ・ ${esc(d.note)}` : ""}</div></div>
+      <div class="evr"><div class="cd"><b>${esc(dayName(d.due))}</b> ${
+        esc(d.due.slice(11))}</div>
+        <button class="lnk" onclick="saveDissect(${i})">ics</button>${
+        CAN_WRITE ? `<button class="lnk ok" onclick="shutRec(DS[${i}], DS[${i}].picked)"
+          >解剖した ✓</button>` : ""}</div>
+    </div>`).join("")
+    : `<div class="empty">white pupa の記録がない</div>`);
+
+  /* 目安が終わって 2 週間たった瓶は、押さなくても落ちる */
+  VS = n.vials.filter(v => !past(v.gone + " 00:00"));
+  out.push(`<div class="sec"><h2>交配中の瓶</h2>${
+    VS.length > 1 ? `<button class="lnk" onclick="saveVial(-1)">${
+      VS.length} 本まとめて ics</button>` : ""}${
+    n.vials.length > VS.length ? `<span class="pair">古いもの ${
+      n.vials.length - VS.length} 本は省いた</span>` : ""}</div>`);
+  out.push(VS.length ? VS.map(vialCard).join("")
+    : `<div class="empty">立てている瓶の記録がない</div>`);
+
+  if(n.recent.length)
+    out.push(`<div class="sec"><h2>記録（新しい順）</h2>
+      <span class="pair">${n.total} 件</span>${
+      CAN_WRITE ? `<button class="lnk" onclick="undoLast()">直前の 1 件を取り消す</button>`
+                : ""}</div>
+      <table class="log"><tbody>${n.recent.map(r =>
+        `<tr><td class="when">${esc(r.at.slice(0, 10))}<div>${
+          esc(r.at.slice(11))}</div></td><td class="kd"><span class="chip">${
+          esc(r.kind)}</span></td><td>${esc(r.where)}${
+          r.step ? ` / ${esc(r.step)}` : ""}${
+          r.n ? ` ・ ${esc(r.n)}` : ""}${
+          r.note ? `<div class="evt">${esc(r.note)}</div>` : ""}</td></tr>`
+      ).join("")}</tbody></table>`);
+  document.getElementById("nowbody").innerHTML = out.join("");
+}
+
 function allVirgin(open){
   document.querySelectorAll("#virginbody .vrow")
           .forEach(r => r.classList.toggle("open", open));
 }
 
 function count(){
-  const inv = !document.getElementById("inv").hidden;
-  const v = !document.getElementById("virgin").hidden;
-  document.getElementById("count").textContent = v
-    ? `必ず ${DATA.virgins.filter(x => x.need).length} 種 ／ 選べる ${DATA.virgins.filter(x => !x.need && x.opt).length} 種`
-    : inv ? `${invRows().length} / ${DATA.inventory.length} 系統`
-          : `条件 ${crossRows().length} 件`;
+  const at = v => !document.getElementById(v).hidden;
+  document.getElementById("count").textContent = at("virgin")
+    ? `必ず ${DATA.virgins.filter(x => x.need).length} 種 ／ 選べる ${
+        DATA.virgins.filter(x => !x.need && x.opt).length} 種`
+    : at("now") ? `解剖待ち ${DS.length} 件 ／ 交配中 ${VS.length} 本`
+    : at("inv") ? `${invRows().length} / ${DATA.inventory.length} 系統`
+                : `条件 ${crossRows().length} 件`;
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
-  ["inv", "cross", "virgin"].forEach(k =>
+  ["inv", "cross", "virgin", "now"].forEach(k =>
     document.getElementById(k).hidden = k !== b.dataset.v);
   count(); shut();
 });
 ["q","onlywarn","onlyrec","onlytodo"].forEach(id =>
   document.getElementById(id).addEventListener("input", drawInv));
 document.addEventListener("keydown", e => { if(e.key === "Escape") shut(); });
-drawInv(); drawProjs(); drawCross(); drawVirgin();
+drawInv(); drawProjs(); drawCross(); drawVirgin(); drawForm(); drawNow();
+/* 記録したあとは作り直して読み直すので、開いていたタブに戻す */
+if(location.hash === "#now") document.querySelector('nav button[data-v="now"]').click();
 </script>
 </body>
 </html>
