@@ -61,21 +61,15 @@ def reload_code():
     return True
 
 
-def steps_now():
-    """いまの計画にある段。書き込むたびに読み直す（計画は手で直されるので）。"""
-    conds = bs.crosses()
-    return {(c["id"], g["variant"], t["step"])
-            for c in conds for g in c["gts"] for t in g["steps"]}
-
-
 def row_from(d):
     """画面から来たものを log.csv の 1 行にする。おかしければ ValueError。"""
     kind = (d.get("kind") or "").strip()
     if kind not in bs.LOG_KINDS:
         raise ValueError(f"種類 {kind!r} は使わない（{' / '.join(bs.LOG_KINDS)}）")
     ref = tuple((d.get(k) or "").strip() for k in ("condition", "variant", "step"))
-    if ref not in steps_now():
-        raise ValueError(f"{'/'.join(ref)} という段は無い")
+    # 交配の段か、系統を作る瓶か、呼び名だけの瓶。見分けは build_site に任せる
+    if bs.log_ref(ref) is None:
+        raise ValueError(f"{'/'.join(ref)} という段も系統も無い")
 
     date = (d.get("date") or "").strip() or datetime.now().strftime("%Y-%m-%d")
     at = f"{date} {(d.get('time') or '').strip()}".strip()

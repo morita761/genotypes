@@ -26,6 +26,8 @@ LOG_FIELDS = ["at", "kind", "condition", "variant", "step", "n", "temp",
 
 # 記録の種類。これだけ。選り分けや完了といった段取りは追わない
 LOG_KINDS = ["交配", "white pupa", "済"]
+# 系統を作る瓶の「段」。log.csv には何を書いてもよく、画面で選べるのがこれだけ
+STOCK_STEPS = ["ストック化", "クミカエ", "ホモ化", "バランサー付け", "増やし"]
 
 # white pupa（0h APF）から解剖までの時間。記録ごとに変えられる。これは既定値
 APF_H = 22
@@ -129,6 +131,41 @@ def crosses():
 NEED_F = 10   # 1 回の交配に取るバージンの既定数
 
 
+def stock_names():
+    """系統作りの瓶が指せる先。
+
+    log.csv の condition に INV の id を書くと、交配の段ではなく
+    「その系統を作っている瓶」になる。最終遺伝型の欄は空にする。
+    """
+    return {r["id"]: (r["label"] or r["admin_label"] or r["id"])
+            for r in ck.read_csv(ck.INVENTORY)}
+
+
+def log_ref(ref, conds=None):
+    """log.csv の (条件, 最終遺伝型, 段) が何を指しているか。
+
+    (見出し, 呼び名) を返す。どれにも当たらなければ None。指せるのは 3 通り。
+
+    ・ 交配の段        … 条件の欄が conditions.csv の id
+    ・ 系統を作る瓶    … 条件の欄が inventory.csv の id。最終遺伝型は空
+    ・ 呼び名だけの瓶  … 条件の欄が空で、最終遺伝型の欄が呼び名
+
+    3 つめは、実験ノートから写した中間の交配のため。最終的な系統にならない
+    ものを inventory.csv に足すと手持ちの一覧が濁るので、記録の中だけで名を持つ。
+    """
+    conds = crosses() if conds is None else conds
+    if ref in {(c["id"], g["variant"], t["step"])
+               for c in conds for g in c["gts"] for t in g["steps"]}:
+        title = cond_labels(conds).get(ref[0], ref[0])
+        return title, where_of(title, ref[1])
+    stocks = stock_names()
+    if ref[0] in stocks and not ref[1]:
+        return stocks[ref[0]], f"系統を作る ・ {stocks[ref[0]]}"
+    if not ref[0] and ref[1]:
+        return ref[1], ref[1]
+    return None
+
+
 def where_of(title, variant):
     """条件の呼び名と最終遺伝型の名前を繋ぐ。名前が空なら呼び名だけ。
 
@@ -193,9 +230,6 @@ def read_log(conds):
     記録は足すだけ。状態の列は持たず、並べ直して読む。閉じるのは「済」1 種類で、
     target にその記録の at を書く。
     """
-    label = cond_labels(conds)
-    steps = {(c["id"], g["variant"], t["step"])
-             for c in conds for g in c["gts"] for t in g["steps"]}
     rows, warn = [], []
     for i, r in enumerate(read(LOG), 2):   # 2 行目から（1 行目は見出し）
         at, kind = parse_at(r.get("at")), (r.get("kind") or "").strip()
@@ -208,9 +242,12 @@ def read_log(conds):
             warn.append(f"log.csv {i} 行目: 種類 {kind!r} は使わない"
                         f"（{' / '.join(LOG_KINDS)}）")
             continue
-        if ref not in steps:
-            warn.append(f"log.csv {i} 行目: {'/'.join(ref)} という段は無い")
+        got = log_ref(ref, conds)
+        if got is None:
+            warn.append(f"log.csv {i} 行目: {'/'.join(ref)} "
+                        f"という段も系統も無い")
             continue
+        title, where = got
         apf = (r.get("apf") or "").strip()
         if apf:
             try:
@@ -229,8 +266,7 @@ def read_log(conds):
                      "timed": len((r.get("at") or "").strip()) > 10,
                      "n": (r.get("n") or "").strip(),
                      "note": (r.get("note") or "").strip(),
-                     "title": label.get(ref[0], ref[0]),
-                     "where": where_of(label.get(ref[0], ref[0]), ref[1])})
+                     "title": title, "where": where})
     rows.sort(key=lambda r: r["at"])      # ファイルは書いた順。読むときに出来事の順へ
 
     closed = {(r["ref"], r["target"]) for r in rows if r["kind"] == "済" and r["target"]}
@@ -357,7 +393,8 @@ def build():
     vrows, vpicks = virgins(cr, names, stocked)
     data = {"inventory": inventory(), "conditions": cr, "sites": site_positions(),
             "projects": projects, "names": names, "labels": cond_labels(cr),
-            "virgins": vrows, "picks": vpicks, "now": now}
+            "virgins": vrows, "picks": vpicks, "now": now,
+            "stockSteps": STOCK_STEPS}
     html = TEMPLATE.replace("/*DATA*/", json.dumps(data, ensure_ascii=False))
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(html, encoding="utf-8")
@@ -959,13 +996,19 @@ function drawForm(){
   }
   how.textContent = "";
   const cs = DATA.conditions.filter(c => c.gts.some(g => g.steps.length));
+  /* まだ瓶が無い系統も選べる。交配の計画に無い、ストック化や組み換えの瓶のため */
+  const sk = DATA.inventory.filter(r => (r.stocked || "済").trim() !== "済");
   document.getElementById("nowform").innerHTML = `<div class="rec">
     <div class="recr">
       <select id="f_kind">${KINDS.map(k =>
         `<option value="${esc(k[0])}">${esc(k[1])}</option>`).join("")}</select>
-      <select id="f_cond">${cs.map(c =>
-        `<option value="${esc(c.id)}">${esc(DATA.labels[c.id] || c.id)}</option>`
-        ).join("")}</select>
+      <select id="f_cond">
+        <optgroup label="交配の段">${cs.map(c =>
+          `<option value="${esc(c.id)}">${esc(DATA.labels[c.id] || c.id)}</option>`
+          ).join("")}</optgroup>${
+        sk.length ? `<optgroup label="系統を作る">${sk.map(r =>
+          `<option value="${esc(r.id)}">${esc(r.label || r.id)}</option>`
+          ).join("")}</optgroup>` : ""}</select>
       <select id="f_var"></select><select id="f_step"></select>
     </div>
     <div class="recr">
@@ -984,12 +1027,20 @@ function drawForm(){
   const fill = (s, xs) => s.innerHTML = xs.map(x =>
     `<option value="${esc(x)}">${esc(x)}</option>`).join("");
   const cond = () => DATA.conditions.find(c => c.id === g("f_cond").value);
-  const onVar = () => fill(g("f_step"),
-    (cond().gts.find(x => x.variant === g("f_var").value)?.steps || []).map(t => t.step));
+  const onVar = () => fill(g("f_step"), cond()
+    ? (cond().gts.find(x => x.variant === g("f_var").value)?.steps || []).map(t => t.step)
+    : DATA.stockSteps);
   /* 最終遺伝型の名前は空のことがある。値は空のまま送り、見た目だけ読み出しで補う */
-  const onCond = () => { g("f_var").innerHTML = cond().gts
-    .filter(x => x.steps.length).map(x => `<option value="${esc(x.variant)}">${
-      esc(x.variant || x.readout || "（名前なし）")}</option>`).join(""); onVar(); };
+  /* 系統を作る瓶に最終遺伝型は無い。値は空のまま送り、選べないようにしておく */
+  const onCond = () => {
+    const c = cond();
+    g("f_var").innerHTML = c
+      ? c.gts.filter(x => x.steps.length).map(x => `<option value="${esc(x.variant)}">${
+          esc(x.variant || x.readout || "（名前なし）")}</option>`).join("")
+      : `<option value="">（系統作り）</option>`;
+    g("f_var").disabled = !c;
+    onVar();
+  };
   /* 時刻が要るのは white pupa だけ。温度が要るのは交配だけ */
   function onKind(){
     const wp = g("f_kind").value === "white pupa";
@@ -1107,9 +1158,9 @@ function shutVial(i){
     shutRec(v, v.key);
 }
 
-/* ───── 作っている途中の系統 ─────
-   記録（log.csv）とは別口。inventory.csv の stocked と steps.csv の親を突き合わせて、
-   まだ瓶が無い系統と、それを待っている段を並べる。
+/* ───── 瓶の記録が無い系統 ─────
+   まだ瓶が無い（stocked が「済」でない）のに、立てた瓶の記録も無いもの。
+   日付が分からないので上の帯には出せない。記録を書けばここから消えて瓶になる。
    stocked の空欄は「済」と読む。バージン取りの側と揃えてある */
 function making(){
   const st = {}, nm = {};
@@ -1127,9 +1178,11 @@ function making(){
       if(!xs.includes(k)) xs.push(k);
     });
   })));
+  /* すでに瓶の記録があるものは、上の「交配中の瓶」に日付付きで出ている */
+  const hasVial = new Set(DATA.now.vials.map(v => v.condition));
   /* 作成中が先。同じ状態なら、止めている段の多い順 */
   const rank = x => x === "作成中" ? 0 : 1;
-  return DATA.inventory.filter(r => st[r.id] !== "済")
+  return DATA.inventory.filter(r => st[r.id] !== "済" && !hasVial.has(r.id))
     .map(r => ({id: r.id, name: nm[r.id], state: st[r.id], wait: wait[r.id] || []}))
     .sort((a, b) => rank(a.state) - rank(b.state)
                  || b.wait.length - a.wait.length
@@ -1172,7 +1225,7 @@ function drawNow(){
 
   MK = making();
   const blk = MK.filter(m => m.wait.length).length;
-  out.push(`<div class="sec"><h2>作っている途中の系統</h2>${
+  out.push(`<div class="sec"><h2>瓶の記録が無い系統</h2>${
     MK.length ? `<span class="pair">${MK.length} 系統${
       blk ? ` ・ うち ${blk} 系統が交配を止めている` : ""}</span>` : ""}</div>`);
   out.push(MK.length ? MK.map(m => `<div class="ev">
@@ -1183,7 +1236,7 @@ function drawNow(){
           : `<div class="evt">いまのところ、どの段も待っていない</div>`}</div>
       <div class="evr"><span class="chip${statusCls(m.state)}">${esc(m.state)}</span></div>
     </div>`).join("")
-    : `<div class="empty">作っている途中の系統は無い</div>`);
+    : `<div class="empty">作っている途中の系統は、どれも瓶の記録がある</div>`);
 
   if(n.recent.length)
     out.push(`<div class="sec"><h2>記録（新しい順）</h2>
@@ -1211,7 +1264,7 @@ function count(){
   document.getElementById("count").textContent = at("virgin")
     ? `必ず ${DATA.virgins.filter(x => x.need).length} 種 ／ 選べる ${
         DATA.virgins.filter(x => !x.need && x.opt).length} 種`
-    : at("now") ? `解剖待ち ${DS.length} 件 ／ 交配中 ${VS.length} 本 ／ 作成中 ${
+    : at("now") ? `解剖待ち ${DS.length} 件 ／ 交配中 ${VS.length} 本 ／ 瓶が無い ${
         MK.length} 系統`
     : at("inv") ? `${invRows().length} / ${DATA.inventory.length} 系統`
                 : `条件 ${crossRows().length} 件`;
