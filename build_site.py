@@ -35,6 +35,9 @@ APF_H = 22
 # 25℃ で、瓶を立てた日から何日目か。日取りの目安を出すためだけのもの
 STAGES = [("幼虫が這い出す", 5), ("white pupa", 7), ("羽化", 10),
           ("解剖できる成虫", 14), ("親を捨てる", 18)]
+# 系統を作る瓶では出さない目安。解剖しないので、その日取りは要らない。
+# 羽化が分かればよく、余計な目安があると見に行く日が埋もれる
+STOCK_SKIP = {"white pupa", "解剖できる成虫"}
 COLD = 2.2          # 18℃ はおよそ 2 倍かかる
 VIAL_KEEP = 14      # 最後の目安から何日で一覧から消すか
 
@@ -144,11 +147,11 @@ def stock_names():
 def log_ref(ref, conds=None):
     """log.csv の (条件, 最終遺伝型, 段) が何を指しているか。
 
-    (見出し, 呼び名) を返す。どれにも当たらなければ None。指せるのは 3 通り。
+(種類, 見出し, 呼び名) を返す。どれにも当たらなければ None。指せるのは 3 通り。
 
-    ・ 交配の段        … 条件の欄が conditions.csv の id
-    ・ 系統を作る瓶    … 条件の欄が inventory.csv の id。最終遺伝型は空
-    ・ 呼び名だけの瓶  … 条件の欄が空で、最終遺伝型の欄が呼び名
+    ・ 段      … 条件の欄が conditions.csv の id
+    ・ 系統    … 条件の欄が inventory.csv の id。最終遺伝型は空。系統を作る瓶
+    ・ 呼び名  … 条件の欄が空で、最終遺伝型の欄が呼び名
 
     3 つめは、実験ノートから写した中間の交配のため。最終的な系統にならない
     ものを inventory.csv に足すと手持ちの一覧が濁るので、記録の中だけで名を持つ。
@@ -157,12 +160,12 @@ def log_ref(ref, conds=None):
     if ref in {(c["id"], g["variant"], t["step"])
                for c in conds for g in c["gts"] for t in g["steps"]}:
         title = cond_labels(conds).get(ref[0], ref[0])
-        return title, where_of(title, ref[1])
+        return "段", title, where_of(title, ref[1])
     stocks = stock_names()
     if ref[0] in stocks and not ref[1]:
-        return stocks[ref[0]], f"系統を作る ・ {stocks[ref[0]]}"
+        return "系統", stocks[ref[0]], f"系統を作る ・ {stocks[ref[0]]}"
     if not ref[0] and ref[1]:
-        return ref[1], ref[1]
+        return "呼び名", ref[1], ref[1]
     return None
 
 
@@ -207,14 +210,18 @@ def vial(r):
     温度でまるごと伸び縮みするだけの、粗い目安。正確さより、いつ見に行くかが分かること。
     """
     k = COLD if r["temp"] == "18" else 1.0
+    # 系統を作る瓶は解剖しない。white pupa と解剖の目安は出さない
+    stages = ([x for x in STAGES if x[0] not in STOCK_SKIP]
+              if r["about"] == "系統" else STAGES)
     marks = []
-    for name, d in STAGES:
+    for name, d in stages:
         day = round(d * k)
         marks.append({"name": name, "day": day,
                       "at": (r["at"] + timedelta(days=day)).strftime("%Y-%m-%d"),
                       # 採りに行く期間。0 ならカレンダーに出さない
                       "win": round(WINDOWS[name] * k) if name in WINDOWS else 0})
-    return {"where": r["where"], "title": r["title"], "step": r["ref"][2],
+    return {"about": r["about"],
+            "where": r["where"], "title": r["title"], "step": r["ref"][2],
             "condition": r["ref"][0], "variant": r["ref"][1],
             "start": r["at"].strftime("%Y-%m-%d"), "temp": r["temp"] or "25",
             # ✓ で閉じるときの鍵。white pupa と同じ形にそろえる
@@ -247,7 +254,7 @@ def read_log(conds):
             warn.append(f"log.csv {i} 行目: {'/'.join(ref)} "
                         f"という段も系統も無い")
             continue
-        title, where = got
+        about, title, where = got
         apf = (r.get("apf") or "").strip()
         if apf:
             try:
@@ -266,7 +273,7 @@ def read_log(conds):
                      "timed": len((r.get("at") or "").strip()) > 10,
                      "n": (r.get("n") or "").strip(),
                      "note": (r.get("note") or "").strip(),
-                     "title": title, "where": where})
+                     "about": about, "title": title, "where": where})
     rows.sort(key=lambda r: r["at"])      # ファイルは書いた順。読むときに出来事の順へ
 
     closed = {(r["ref"], r["target"]) for r in rows if r["kind"] == "済" and r["target"]}
@@ -442,6 +449,12 @@ header .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 input[type=search]{font:inherit;padding:8px 12px;border:1px solid var(--line);
   border-radius:8px;background:#fff;width:300px}
 label.cb{font-size:13px;color:var(--mute);display:flex;gap:5px;align-items:center;cursor:pointer}
+.tools select{font:inherit;font-size:13px;padding:7px 10px;border:1px solid var(--line);
+  border-radius:8px;background:#fff;color:var(--ink);cursor:pointer}
+.tools input[type=search]{width:260px}
+/* たたんだ瓶。帯と目取りを伏せて、見出しと「つぎは」だけ残す */
+.ev.flat .bar,.ev.flat .marks{display:none}
+.ev.flat{padding-bottom:10px}
 table{width:100%;border-collapse:collapse;background:var(--card);
   border:1px solid var(--line);border-radius:10px;overflow:hidden}
 th,td{text-align:left;padding:7px 12px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -649,6 +662,19 @@ tr.todo .lab{color:var(--mute)}
       日取りは目安なので、細かい進み具合は追わない。
       <span id="nowhow"></span></p>
     <div id="nowform"></div>
+    <div class="tools" id="vtools" hidden>
+      <input type="search" id="vq" placeholder="交配中の瓶を呼び名・段で絞る">
+      <select id="vsort">
+        <option value="next">つぎの用事が近い順</option>
+        <option value="start">立てた日が新しい順</option>
+      </select>
+      <select id="vkind">
+        <option value="">交配も系統作りも</option>
+        <option value="cross">交配の瓶だけ</option>
+        <option value="stock">系統作りだけ</option>
+      </select>
+      <label class="cb"><input type="checkbox" id="vflat"> 帯をたたむ</label>
+    </div>
     <div id="nowbody"></div>
   </div>
 
@@ -932,7 +958,9 @@ function drawVirgin(){
    ・ そのまま開く（file:）  … 読むだけ。通信しないので書く口は出さない
    ・ python serve.py 越し（http:）… 記録のフォームと ✓ が出る */
 const CAN_WRITE = location.protocol === "http:";
-let DS = [], VS = [], MK = [];
+let DS = [], VS = [], MK = [], ALLV = [];
+/* 交配中の瓶の見せ方。打った文字が消えないよう、道具立ては #nowbody の外に置く */
+const VOPT = {q: "", sort: "next", kind: "", flat: false, day: ""};
 
 /* 書くのはこの 2 つだけ。閉じるのは ✓（種類は「済」） */
 const KINDS = [["交配", "交配の瓶を立てた"], ["white pupa", "white pupa（0h APF）"]];
@@ -961,6 +989,35 @@ function dayName(s){
 const past = s => toDate(s) < new Date();
 /* 日付だけで数える。瓶の話に時刻は要らない */
 const dayNo = s => Math.floor((new Date(ymd(new Date())) - new Date(s)) / 86400000);
+
+/* つぎの用事まであと何日か。目安を使い切った瓶は後ろへ */
+const nextIn = v => { const d = dayNo(v.start);
+  const m = v.marks.find(x => x.day > d); return m ? m.day - d : 999; };
+
+function vialList(){
+  const q = VOPT.q.trim().toLowerCase();
+  let xs = ALLV.filter(v => !VOPT.kind
+    || (VOPT.kind === "stock") === (v.about === "系統"));
+  if(q) xs = xs.filter(v =>
+    `${v.where} ${v.step} ${v.note || ""}`.toLowerCase().includes(q));
+  if(VOPT.day) xs = xs.filter(v => v.marks.some(m => m.at === VOPT.day));
+  return xs.sort(VOPT.sort === "next"
+    ? (a, b) => nextIn(a) - nextIn(b) || (a.start < b.start ? 1 : -1)
+    : (a, b) => a.start < b.start ? 1 : -1);
+}
+
+/* これから 7 日の用事を日ごとに数える。瓶が何十本もあると、
+   帯を上から読んでいられないため。日付を押すとその日の瓶だけ残る */
+function agenda(){
+  const t0 = new Date(ymd(new Date())), by = {};
+  ALLV.forEach(v => v.marks.forEach(m => {
+    const n = Math.round((new Date(m.at) - t0) / 86400000);
+    if(n < 0 || n > 6) return;
+    const e = by[m.at] = by[m.at] || {};
+    e[m.name] = (e[m.name] || 0) + 1;
+  }));
+  return Object.keys(by).sort().map(at => [at, by[at]]);
+}
 
 async function send(body, path){
   const m = document.getElementById("f_msg"), go = document.getElementById("f_go");
@@ -1133,7 +1190,7 @@ function vialCard(v, i){
   const next = v.marks.find(m => m.day > d);
   const cur = [...v.marks].reverse().find(m => m.day <= d);
   const at = Math.max(0, Math.min(100, d / span * 100));
-  return `<div class="ev vial">
+  return `<div class="ev vial${VOPT.flat ? " flat" : ""}">
     <div class="vialh"><div class="evw">${esc(v.where)} / ${esc(v.step)}</div>
       <div class="cd">${esc(md(v.start))} 立てた ・ ${d} 日目${
         v.temp === "18" ? " ・ 18℃" : ""}${v.n ? ` ・ ${esc(v.n)} 本` : ""}</div>
@@ -1191,9 +1248,22 @@ function making(){
 
 function drawNow(){
   const n = DATA.now, out = [];
+  /* 目安が終わって 2 週間たった瓶は、押さなくても落ちる。
+     近いうちの用事もこれを数えるので、何より先に組み立てる */
+  ALLV = n.vials.filter(v => !past(v.gone + " 00:00"));
   if(n.warn.length)
     out.push(`<div class="sec"><h2>記録の直すべきこと</h2></div>` +
       n.warn.map(w => `<div class="warn">! ${esc(w)}</div>`).join(""));
+
+  const ag = agenda();
+  if(ag.length)
+    out.push(`<div class="sec"><h2>近いうちの用事</h2>
+      <span class="pair">これから 7 日</span></div>
+      <table class="log"><tbody>${ag.map(([at, e]) =>
+        `<tr class="${VOPT.day === at ? "sel" : ""}" onclick="vset('day','${at}')"
+           ><td class="when">${esc(dayName(at))}</td><td>${
+          Object.keys(e).map(k => `<span class="chip">${esc(k)} ${e[k]}</span>`)
+            .join(" ")}</td></tr>`).join("")}</tbody></table>`);
 
   /* 過ぎたものを下に。同じ側では締切の早い順 */
   DS = n.dissect.slice().sort((a, b) =>
@@ -1213,15 +1283,19 @@ function drawNow(){
     </div>`).join("")
     : `<div class="empty">white pupa の記録がない</div>`);
 
-  /* 目安が終わって 2 週間たった瓶は、押さなくても落ちる */
-  VS = n.vials.filter(v => !past(v.gone + " 00:00"));
+  VS = vialList();
+  document.getElementById("vtools").hidden = !ALLV.length;
   out.push(`<div class="sec"><h2>交配中の瓶</h2>${
     VS.length > 1 ? `<button class="lnk" onclick="saveVial(-1)">${
-      VS.length} 本まとめて ics</button>` : ""}${
-    n.vials.length > VS.length ? `<span class="pair">古いもの ${
-      n.vials.length - VS.length} 本は省いた</span>` : ""}</div>`);
+      VS.length} 本まとめて ics</button>` : ""}<span class="pair">${
+    VS.length < ALLV.length ? `${VS.length} / ${ALLV.length} 本` : `${ALLV.length} 本`}${
+    n.vials.length > ALLV.length ? ` ・ 古いもの ${
+      n.vials.length - ALLV.length} 本は省いた` : ""}</span>${
+    VOPT.day ? `<button class="lnk" onclick="vset('day','')">${
+      esc(md(VOPT.day))} の用事がある瓶だけ ×</button>` : ""}</div>`);
   out.push(VS.length ? VS.map(vialCard).join("")
-    : `<div class="empty">立てている瓶の記録がない</div>`);
+    : `<div class="empty">${ALLV.length
+        ? "絞り込みに当てはまる瓶が無い" : "立てている瓶の記録がない"}</div>`);
 
   MK = making();
   const blk = MK.filter(m => m.wait.length).length;
@@ -1277,6 +1351,16 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
 });
 ["q","onlywarn","onlyrec","onlytodo"].forEach(id =>
   document.getElementById(id).addEventListener("input", drawInv));
+/* 瓶の見せ方。日付はもう一度押すと外れる。
+   onclick から呼ぶので、const ではなく関数宣言にしてある */
+function vset(k, v){
+  VOPT[k] = (k === "day" && VOPT.day === v) ? "" : v;
+  drawNow(); count();
+}
+document.getElementById("vq").addEventListener("input", e => vset("q", e.target.value));
+document.getElementById("vsort").onchange = e => vset("sort", e.target.value);
+document.getElementById("vkind").onchange = e => vset("kind", e.target.value);
+document.getElementById("vflat").onchange = e => vset("flat", e.target.checked);
 document.addEventListener("keydown", e => { if(e.key === "Escape") shut(); });
 drawInv(); drawProjs(); drawCross(); drawVirgin(); drawForm(); drawNow();
 /* 記録したあとは作り直して読み直すので、開いていたタブに戻す */
