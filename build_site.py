@@ -573,7 +573,7 @@ tr.todo .lab{color:var(--mute)}
     <button data-v="inv" class="on">系統</button>
     <button data-v="cross">交配</button>
     <button data-v="virgin">バージン</button>
-    <button data-v="now">いま</button>
+    <button data-v="now">進行状況</button>
   </nav>
 </div></header>
 
@@ -608,7 +608,8 @@ tr.todo .lab{color:var(--mute)}
 
   <div id="now" hidden>
     <p class="sub" style="margin:0 0 16px">
-      いつ解剖に行くか、立てた瓶がいつごろ使えるか。目安なので、細かい進み具合は追わない。
+      いつ解剖に行くか、立てた瓶がいつごろ使えるか、どの系統を作っている途中か。
+      日取りは目安なので、細かい進み具合は追わない。
       <span id="nowhow"></span></p>
     <div id="nowform"></div>
     <div id="nowbody"></div>
@@ -889,12 +890,12 @@ function drawVirgin(){
   };
 }
 
-/* ───── いま ───── */
+/* ───── 進行状況 ───── */
 /* 同じ index.html を 2 通りの開き方で使う。二重起動の話ではなく、開き方の話。
    ・ そのまま開く（file:）  … 読むだけ。通信しないので書く口は出さない
    ・ python serve.py 越し（http:）… 記録のフォームと ✓ が出る */
 const CAN_WRITE = location.protocol === "http:";
-let DS = [], VS = [];
+let DS = [], VS = [], MK = [];
 
 /* 書くのはこの 2 つだけ。閉じるのは ✓（種類は「済」） */
 const KINDS = [["交配", "交配の瓶を立てた"], ["white pupa", "white pupa（0h APF）"]];
@@ -1106,6 +1107,35 @@ function shutVial(i){
     shutRec(v, v.key);
 }
 
+/* ───── 作っている途中の系統 ─────
+   記録（log.csv）とは別口。inventory.csv の stocked と steps.csv の親を突き合わせて、
+   まだ瓶が無い系統と、それを待っている段を並べる。
+   stocked の空欄は「済」と読む。バージン取りの側と揃えてある */
+function making(){
+  const st = {}, nm = {};
+  DATA.inventory.forEach(r => {
+    st[r.id] = (r.stocked || "済").trim();
+    nm[r.id] = r.label || r.admin_label || r.id;
+  });
+  /* 誰を待っているか。同じ条件の別の最終遺伝型が同じ段を持つので、重なりは畳む */
+  const wait = {};
+  DATA.conditions.forEach(c => c.gts.forEach(g => g.steps.forEach(t => {
+    [t.mother, t.father].forEach(who => {
+      if(!who || st[who] === undefined || st[who] === "済") return;
+      const k = `${DATA.labels[c.id] || c.id} / ${t.step}`;
+      const xs = wait[who] = wait[who] || [];
+      if(!xs.includes(k)) xs.push(k);
+    });
+  })));
+  /* 作成中が先。同じ状態なら、止めている段の多い順 */
+  const rank = x => x === "作成中" ? 0 : 1;
+  return DATA.inventory.filter(r => st[r.id] !== "済")
+    .map(r => ({id: r.id, name: nm[r.id], state: st[r.id], wait: wait[r.id] || []}))
+    .sort((a, b) => rank(a.state) - rank(b.state)
+                 || b.wait.length - a.wait.length
+                 || (a.id < b.id ? -1 : 1));
+}
+
 function drawNow(){
   const n = DATA.now, out = [];
   if(n.warn.length)
@@ -1140,6 +1170,21 @@ function drawNow(){
   out.push(VS.length ? VS.map(vialCard).join("")
     : `<div class="empty">立てている瓶の記録がない</div>`);
 
+  MK = making();
+  const blk = MK.filter(m => m.wait.length).length;
+  out.push(`<div class="sec"><h2>作っている途中の系統</h2>${
+    MK.length ? `<span class="pair">${MK.length} 系統${
+      blk ? ` ・ うち ${blk} 系統が交配を止めている` : ""}</span>` : ""}</div>`);
+  out.push(MK.length ? MK.map(m => `<div class="ev">
+      <div class="evm"><div class="evw">${esc(m.name)}
+        <span class="pair">${esc(m.id)}</span></div>${
+        m.wait.length
+          ? `<div class="evt">待っている段 ・ ${m.wait.map(esc).join(" ／ ")}</div>`
+          : `<div class="evt">いまのところ、どの段も待っていない</div>`}</div>
+      <div class="evr"><span class="chip${statusCls(m.state)}">${esc(m.state)}</span></div>
+    </div>`).join("")
+    : `<div class="empty">作っている途中の系統は無い</div>`);
+
   if(n.recent.length)
     out.push(`<div class="sec"><h2>記録（新しい順）</h2>
       <span class="pair">${n.total} 件</span>${
@@ -1166,7 +1211,8 @@ function count(){
   document.getElementById("count").textContent = at("virgin")
     ? `必ず ${DATA.virgins.filter(x => x.need).length} 種 ／ 選べる ${
         DATA.virgins.filter(x => !x.need && x.opt).length} 種`
-    : at("now") ? `解剖待ち ${DS.length} 件 ／ 交配中 ${VS.length} 本`
+    : at("now") ? `解剖待ち ${DS.length} 件 ／ 交配中 ${VS.length} 本 ／ 作成中 ${
+        MK.length} 系統`
     : at("inv") ? `${invRows().length} / ${DATA.inventory.length} 系統`
                 : `条件 ${crossRows().length} 件`;
 }
