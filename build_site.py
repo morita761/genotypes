@@ -1233,7 +1233,8 @@ function vialCard(v, i){
       <div class="cd">${esc(md(v.start))} 立てた ・ ${d} 日目${
         v.temp === "18" ? " ・ 18℃" : ""}${v.n ? ` ・ ${esc(v.n)} 本` : ""}</div>
       <button class="lnk" onclick="saveVial(${i})">ics</button>${
-      CAN_WRITE ? `<button class="lnk" onclick="shutVial(${i})">片付けた ✓</button>` : ""}
+      CAN_WRITE ? `<button class="lnk" onclick="flipVial(${i})">フリップ ⟳</button>
+        <button class="lnk" onclick="shutVial(${i})">片付けた ✓</button>` : ""}
     </div>
     ${v.note ? `<div class="evt">${esc(v.note)}</div>` : ""}
     <div class="bar"><div class="fill" style="width:${at}%"></div>${
@@ -1247,6 +1248,33 @@ function vialCard(v, i){
         next.day - d === 0 ? "今日" : `あと ${next.day - d} 日`}）` : " ・ 目安は終わり"}</div>
   </div>`;
 }
+/* ───── フリップ ─────
+   親を新しい瓶へ移すこと。系統も掛け合わせもそのままで、立てた日だけ今日になる。
+   瓶が 1 本増えるだけ。元の瓶はそのまま残る。親が居なくなっても、
+   中の子はこれから羽化してくるため */
+const flipRow = v => ({kind: "交配", condition: v.condition, variant: v.variant,
+                       step: v.step, date: ymd(new Date()), temp: v.temp, n: v.n});
+
+function flipVial(i){
+  const v = VS[i];
+  if(confirm(`${slash(v.where, v.step)}（${md(v.start)} 立てた）を、`
+      + `今日 ${md(ymd(new Date()))} に立てた瓶として増やします。`))
+    send(flipRow(v), null, 1);
+}
+
+/* 出ている瓶をまとめてフリップ。呼び名や日付で絞ってから押す */
+function flipShown(){
+  if(!VS.length) return;
+  const LF = String.fromCharCode(10),
+        names = VS.slice(0, 5).map(v => "・ " + slash(v.where, v.step)).join(LF);
+  if(confirm(`いま出ている ${VS.length} 本を、`
+      + `今日 ${md(ymd(new Date()))} に立てた瓶として増やします。`
+      + LF + LF + names
+      + (VS.length > 5 ? LF + `ほか ${VS.length - 5} 本` : "")
+      + LF + LF + "よろしいですか？"))
+    send({rows: VS.map(flipRow)}, null, VS.length);
+}
+
 function shutVial(i){
   const v = VS[i];
   if(confirm(`${slash(v.where, v.step)}（${md(v.start)} 立てた）を一覧から外します。`))
@@ -1340,7 +1368,9 @@ function drawNow(){
     VS.length > 1 ? `<button class="lnk" onclick="saveVial(-1)">${
       VS.length} 本まとめて ics</button>` : ""}${
     CAN_WRITE && VS.length > 1
-      ? `<button class="lnk" onclick="shutShown()">${
+      ? `<button class="lnk" onclick="flipShown()">${
+          VS.length} 本まとめてフリップ ⟳</button>
+         <button class="lnk" onclick="shutShown()">${
           VS.length} 本まとめて片付けた ✓</button>` : ""}<span class="pair">${
     VS.length < ALLV.length ? `${VS.length} / ${ALLV.length} 本` : `${ALLV.length} 本`}${
     n.vials.length > ALLV.length ? ` ・ 古いもの ${
