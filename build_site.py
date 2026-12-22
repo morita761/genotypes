@@ -1019,7 +1019,10 @@ function agenda(){
   return Object.keys(by).sort().map(at => [at, by[at]]);
 }
 
-async function send(body, path){
+/* まとめて書いた本数。記録のあと頁を取り直すので、住所に載せて持ち越す */
+const UNDO_N = Math.max(1, +new URLSearchParams(location.search).get("u") || 1);
+
+async function send(body, path, wrote){
   const m = document.getElementById("f_msg"), go = document.getElementById("f_go");
   if(m){ m.textContent = "書いています…"; m.className = "recmsg"; }
   if(go) go.disabled = true;
@@ -1030,7 +1033,8 @@ async function send(body, path){
     const j = await r.json();
     if(!j.ok) throw new Error(j.error || "書けなかった");
     /* 作り直したものを読み直す。溜め込まれた古い頁が出ないよう、別の住所にして取り直す */
-    location.replace(location.pathname + "?r=" + Date.now() + "#now");
+    location.replace(location.pathname + "?r=" + Date.now()
+      + (wrote > 1 ? "&u=" + wrote : "") + "#now");
   }catch(e){
     if(go) go.disabled = false;
     if(m){ m.textContent = "× " + e.message; m.className = "recmsg bad"; }
@@ -1038,10 +1042,14 @@ async function send(body, path){
   }
 }
 /* ✓。閉じたい記録の at を target に書くだけ。押した時刻は残さない */
-const shutRec = (x, at) => send({kind: "済", condition: x.condition,
-                                 variant: x.variant, step: x.step, target: at});
-function undoLast(){
-  if(confirm("直前の記録を 1 件取り消します。よろしいですか？")) send({}, "/api/undo");
+const shutRow = (x, at) => ({kind: "済", condition: x.condition,
+                             variant: x.variant, step: x.step, target: at});
+const shutRec = (x, at) => send(shutRow(x, at), null, 1);
+function undoLast(n){
+  const k = Math.max(1, n || 1);
+  if(confirm(k > 1 ? `直前の記録を ${k} 件まとめて取り消します。よろしいですか？`
+                   : "直前の記録を 1 件取り消します。よろしいですか？"))
+    send({n: k}, "/api/undo");
 }
 
 /* 打たずに選ぶ。INV は steps.csv の母から引くので、どこにも出てこない */
@@ -1215,6 +1223,18 @@ function shutVial(i){
     shutRec(v, v.key);
 }
 
+/* いま出ている瓶をまとめて片付ける。絞り込んだ分だけに効くので、
+   呼び名や日付で絞ってから押す。書き直しは 1 回で、取り消しもまとめてできる */
+function shutShown(){
+  if(!VS.length) return;
+  const names = VS.slice(0, 5).map(v => `・ ${v.where} / ${v.step}`).join(String.fromCharCode(10));
+  if(!confirm(`いま出ている ${VS.length} 本を一覧から外します。`
+      + String.fromCharCode(10, 10) + names
+      + (VS.length > 5 ? String.fromCharCode(10) + `ほか ${VS.length - 5} 本` : "")
+      + String.fromCharCode(10, 10) + "よろしいですか？")) return;
+  send({rows: VS.map(v => shutRow(v, v.key))}, null, VS.length);
+}
+
 /* ───── 瓶の記録が無い系統 ─────
    まだ瓶が無い（stocked が「済」でない）のに、立てた瓶の記録も無いもの。
    日付が分からないので上の帯には出せない。記録を書けばここから消えて瓶になる。
@@ -1287,7 +1307,10 @@ function drawNow(){
   document.getElementById("vtools").hidden = !ALLV.length;
   out.push(`<div class="sec"><h2>交配中の瓶</h2>${
     VS.length > 1 ? `<button class="lnk" onclick="saveVial(-1)">${
-      VS.length} 本まとめて ics</button>` : ""}<span class="pair">${
+      VS.length} 本まとめて ics</button>` : ""}${
+    CAN_WRITE && VS.length > 1
+      ? `<button class="lnk" onclick="shutShown()">${
+          VS.length} 本まとめて片付けた ✓</button>` : ""}<span class="pair">${
     VS.length < ALLV.length ? `${VS.length} / ${ALLV.length} 本` : `${ALLV.length} 本`}${
     n.vials.length > ALLV.length ? ` ・ 古いもの ${
       n.vials.length - ALLV.length} 本は省いた` : ""}</span>${
@@ -1315,8 +1338,8 @@ function drawNow(){
   if(n.recent.length)
     out.push(`<div class="sec"><h2>記録（新しい順）</h2>
       <span class="pair">${n.total} 件</span>${
-      CAN_WRITE ? `<button class="lnk" onclick="undoLast()">直前の 1 件を取り消す</button>`
-                : ""}</div>
+      CAN_WRITE ? `<button class="lnk" onclick="undoLast(${UNDO_N})">直前の ${
+        UNDO_N} 件を取り消す</button>` : ""}</div>
       <table class="log"><tbody>${n.recent.map(r =>
         `<tr><td class="when">${esc(r.at.slice(0, 10))}<div>${
           esc(r.at.slice(11))}</div></td><td class="kd"><span class="chip">${

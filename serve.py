@@ -11,7 +11,8 @@ site/index.html をそのまま配り、POST で crosses/log.csv に 1 行足し
 127.0.0.1 にしか口を開かない。同じ機械の中だけで、LAN には出さない。
 
     POST /api/log    1 行足す     {kind, condition, variant, step, date, time, n, temp, apf, note, target}
-    POST /api/undo   直前の 1 行を取り消す
+                     まとめて足す {rows: [上と同じものの並び]}
+    POST /api/undo   直前の n 行を取り消す  {n}（既定 1）
 
 外部ライブラリ不要。check.py と build_site.py を読むので python -I では動かない。
 """
@@ -30,7 +31,8 @@ from urllib.parse import urlparse
 import build_site as bs
 import log as lg
 
-MAX_BODY = 64 * 1024      # 記録 1 件にこれ以上は要らない
+MAX_BODY = 512 * 1024     # まとめて片付けるときの分も入る大きさ
+MAX_ROWS = 300            # 1 回でまとめて足せる上限
 
 # 書き変わっていたら読み直す .py。順番は、読まれる側が先
 WATCH = ["check", "build_site", "log"]
@@ -155,15 +157,26 @@ class Handler(SimpleHTTPRequestHandler):
                 if reload_code():
                     print("  コードが変わっていたので読み直した")
                 if self.path == "/api/log":
-                    row = row_from(d)
-                    lg.append(row)
-                    msg = (f"{row['at']} {row['kind']} "
-                           f"{row['condition']}/{row['variant']}/{row['step']}")
+                    # 1 件でも、まとめてでも。どちらも書き直しは 1 回
+                    many = d.get("rows")
+                    if many is None:
+                        many = [d]
+                    elif not isinstance(many, list) or not many:
+                        raise ValueError("rows は 1 つ以上の並びで")
+                    elif len(many) > MAX_ROWS:
+                        raise ValueError(f"1 回に書けるのは {MAX_ROWS} 件まで")
+                    rows = [row_from(x) for x in many]   # 1 つでも駄目なら書かない
+                    lg.append_many(rows)
+                    r0 = rows[0]
+                    msg = (f"{r0['at']} {r0['kind']} "
+                           f"{r0['condition']}/{r0['variant']}/{r0['step']}"
+                           + (f" ほか {len(rows) - 1} 件" if len(rows) > 1 else ""))
                 elif self.path == "/api/undo":
-                    last = lg.undo()
-                    if last is None:
+                    gone = lg.undo(d.get("n") or 1)
+                    if not gone:
                         return self.reply(400, {"ok": False, "error": "取り消す記録が無い"})
-                    msg = f"取り消した {last.get('at')} {last.get('kind')}"
+                    msg = (f"取り消した {gone[0].get('at')} {gone[0].get('kind')}"
+                           + (f" ほか {len(gone) - 1} 件" if len(gone) > 1 else ""))
                 else:
                     return self.reply(404, {"ok": False, "error": "そんな口は無い"})
                 bs.build()

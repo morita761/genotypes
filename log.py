@@ -95,19 +95,40 @@ def append(row):
         # 列が増減している。追記すると値がずれるので、見出しごと書き直してから足す
         write_rows(read_rows() + [row])
         return
+    append_many([row])
+
+
+def append_many(rows):
+    """末尾にまとめて足す。1 行ずつ足すのと結果は同じ。
+
+    瓶をまとめて片付けるときに使う。書き直しが 1 回で済み、途中で落ちても
+    半端に混ざらない。
+    """
+    if not rows:
+        return
+    now = header()
+    if not now:
+        write_rows(rows)              # 空のファイル。見出しごと書く
+        return
+    if now != FIELDS:
+        # 列が増減している。追記すると値がずれるので、見出しごと書き直してから足す
+        write_rows(read_rows() + rows)
+        return
     with open(bs.LOG, "a", encoding="utf-8-sig", newline="") as f:
         w = csv.DictWriter(f, FIELDS, lineterminator="\r\n", extrasaction="ignore")
-        w.writerow({k: row.get(k, "") for k in FIELDS})
+        for row in rows:
+            w.writerow({k: row.get(k, "") for k in FIELDS})
 
 
-def undo():
-    """いちばん後に書いた 1 行を外す。返すのは外した行。"""
+def undo(n=1):
+    """いちばん後に書いた n 行を外す。返すのは外した行（書いた順）。"""
     rows = read_rows()
     if not rows:
-        return None
-    last = rows.pop()
-    write_rows(rows)
-    return last
+        return []
+    n = max(1, min(int(n), len(rows)))
+    out = rows[-n:]
+    write_rows(rows[:-n])
+    return out
 
 
 def days_since(day):
