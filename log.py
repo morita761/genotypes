@@ -168,7 +168,8 @@ def status():
     if now["recent"]:
         print("\n直近の記録")
         for r in now["recent"][:10]:
-            bits = [r["at"], r["kind"], f'{r["where"]} / {r["step"]}', r["n"], r["note"]]
+            where = f'{r["where"]} / {r["step"]}' if r["step"] else r["where"]
+            bits = [r["at"], r["kind"], where, r["n"], r["note"]]
             print("  " + "  ".join(x for x in bits if x))
 
 

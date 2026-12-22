@@ -964,6 +964,11 @@ const VOPT = {q: "", sort: "next", kind: "", flat: false, day: ""};
 
 /* 書くのはこの 2 つだけ。閉じるのは ✓（種類は「済」） */
 const KINDS = [["交配", "交配の瓶を立てた"], ["white pupa", "white pupa（0h APF）"]];
+/* 条件の選び口で「呼び名を打つ」を表す値。条件の id にも INV の id にも無い形 */
+const FREE = "*";
+
+/* 「どこの / どの段」。段は空のことがあるので、空なら区切りごと落とす */
+const slash = (a, b) => b ? `${a} / ${b}` : a;
 
 const CRLF = String.fromCharCode(13, 10);
 const toDate = s => new Date(s.replace(" ", "T"));
@@ -1063,6 +1068,9 @@ function drawForm(){
   const cs = DATA.conditions.filter(c => c.gts.some(g => g.steps.length));
   /* まだ瓶が無い系統も選べる。交配の計画に無い、ストック化や組み換えの瓶のため */
   const sk = DATA.inventory.filter(r => (r.stocked || "済").trim() !== "済");
+  /* すでにある呼び名。打ち直さずに済むよう、候補として出す */
+  const seen = [...new Set(DATA.now.vials.filter(v => v.about === "呼び名")
+                                         .map(v => v.title))].sort();
   document.getElementById("nowform").innerHTML = `<div class="rec">
     <div class="recr">
       <select id="f_kind">${KINDS.map(k =>
@@ -1073,8 +1081,14 @@ function drawForm(){
           ).join("")}</optgroup>${
         sk.length ? `<optgroup label="系統を作る">${sk.map(r =>
           `<option value="${esc(r.id)}">${esc(r.label || r.id)}</option>`
-          ).join("")}</optgroup>` : ""}</select>
+          ).join("")}</optgroup>` : ""}
+        <optgroup label="そのほか">
+          <option value="${FREE}">呼び名を打つ…</option></optgroup></select>
       <select id="f_var"></select><select id="f_step"></select>
+      <input id="f_name" class="gr" list="f_names" placeholder="瓶の呼び名" hidden>
+      <datalist id="f_names">${seen.map(x =>
+        `<option value="${esc(x)}">`).join("")}</datalist>
+      <input id="f_sfree" class="gr" placeholder="段（任意。例 17 行目）" hidden>
     </div>
     <div class="recr">
       <input type="date" id="f_date"><input type="time" id="f_time">
@@ -1092,12 +1106,18 @@ function drawForm(){
   const fill = (s, xs) => s.innerHTML = xs.map(x =>
     `<option value="${esc(x)}">${esc(x)}</option>`).join("");
   const cond = () => DATA.conditions.find(c => c.id === g("f_cond").value);
+  const free = () => g("f_cond").value === FREE;
   const onVar = () => fill(g("f_step"), cond()
     ? (cond().gts.find(x => x.variant === g("f_var").value)?.steps || []).map(t => t.step)
     : DATA.stockSteps);
   /* 最終遺伝型の名前は空のことがある。値は空のまま送り、見た目だけ読み出しで補う */
-  /* 系統を作る瓶に最終遺伝型は無い。値は空のまま送り、選べないようにしておく */
+  /* 系統を作る瓶に最終遺伝型は無い。値は空のまま送り、選べないようにしておく。
+     呼び名を打つときは、選ぶ口を伏せて打つ口に替える */
   const onCond = () => {
+    const f = free();
+    ["f_var", "f_step"].forEach(id => g(id).hidden = f);
+    ["f_name", "f_sfree"].forEach(id => g(id).hidden = !f);
+    if(f){ g("f_name").focus(); return; }
     const c = cond();
     g("f_var").innerHTML = c
       ? c.gts.filter(x => x.steps.length).map(x => `<option value="${esc(x.variant)}">${
@@ -1120,13 +1140,23 @@ function drawForm(){
   g("f_date").value = ymd(t);
   g("f_time").value = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
   onCond(); onKind();
-  g("f_go").onclick = () => send({
-    kind: g("f_kind").value, condition: g("f_cond").value, variant: g("f_var").value,
-    step: g("f_step").value, date: g("f_date").value,
+  g("f_go").onclick = () => {
+    const f = free(), nm = g("f_name").value.trim();
+    if(f && !nm){
+      const m = g("f_msg");
+      m.textContent = "× 呼び名を書いてください"; m.className = "recmsg bad";
+      g("f_name").focus(); return;
+    }
+    send({
+    kind: g("f_kind").value,
+    condition: f ? "" : g("f_cond").value,
+    variant: f ? nm : g("f_var").value,
+    step: f ? g("f_sfree").value.trim() : g("f_step").value, date: g("f_date").value,
     time: g("f_time").hidden ? "" : g("f_time").value,
     apf: g("f_apfl").hidden ? "" : g("f_apf").value.trim(),
     temp: g("f_temp").hidden ? "" : g("f_temp").value,
     n: g("f_n").value.trim(), note: g("f_note").value.trim()});
+  };
 }
 
 /* ics は Google カレンダーが読める素のテキスト。時刻帯を書かない「浮いた時刻」で出すので、
@@ -1142,8 +1172,8 @@ function icsEvent(d){
     "DTSTAMP:" + utcStamp(new Date()),
     "DTSTART:" + stamp(st), "DTEND:" + stamp(en),
     /* 件名は短く。カレンダーの升目に収まらないと何の予定か読めない */
-    "SUMMARY:" + icsText(`解剖 ${d.apf}h ・ ${d.title} / ${d.step}`),
-    "DESCRIPTION:" + icsBody(`${d.where} / ${d.step}`,
+    "SUMMARY:" + icsText(`解剖 ${d.apf}h ・ ${slash(d.title, d.step)}`),
+    "DESCRIPTION:" + icsBody(slash(d.where, d.step),
       `white pupa ${d.picked}${d.n ? " ・ " + d.n + " 匹" : ""}`, d.note),
     "BEGIN:VALARM", "TRIGGER:-PT30M", "ACTION:DISPLAY",
     "DESCRIPTION:" + icsText("解剖 30 分前"), "END:VALARM", "END:VEVENT"].join(CRLF);
@@ -1178,8 +1208,8 @@ function vialEvents(v){
     return ["BEGIN:VEVENT", "UID:" + uid + "@genotypes",
       "DTSTAMP:" + utcStamp(new Date()),
       "DTSTART;VALUE=DATE:" + dayStr(m.at), "DTEND;VALUE=DATE:" + dayStr(ymd(en)),
-      "SUMMARY:" + icsText(`${m.name} ・ ${v.title} / ${v.step}`),
-      "DESCRIPTION:" + icsBody(`${v.where} / ${v.step}`,
+      "SUMMARY:" + icsText(`${m.name} ・ ${slash(v.title, v.step)}`),
+      "DESCRIPTION:" + icsBody(slash(v.where, v.step),
         `${v.start} に立てた瓶（${v.temp}℃${v.n ? "・" + v.n + " 本" : ""}）の ${
           m.day} 日目から ${m.win} 日間`, v.note),
       "BEGIN:VALARM", "TRIGGER;RELATED=START:PT9H", "ACTION:DISPLAY",
@@ -1199,7 +1229,7 @@ function vialCard(v, i){
   const cur = [...v.marks].reverse().find(m => m.day <= d);
   const at = Math.max(0, Math.min(100, d / span * 100));
   return `<div class="ev vial${VOPT.flat ? " flat" : ""}">
-    <div class="vialh"><div class="evw">${esc(v.where)} / ${esc(v.step)}</div>
+    <div class="vialh"><div class="evw">${esc(slash(v.where, v.step))}</div>
       <div class="cd">${esc(md(v.start))} 立てた ・ ${d} 日目${
         v.temp === "18" ? " ・ 18℃" : ""}${v.n ? ` ・ ${esc(v.n)} 本` : ""}</div>
       <button class="lnk" onclick="saveVial(${i})">ics</button>${
@@ -1219,7 +1249,7 @@ function vialCard(v, i){
 }
 function shutVial(i){
   const v = VS[i];
-  if(confirm(`${v.where} / ${v.step}（${md(v.start)} 立てた）を一覧から外します。`))
+  if(confirm(`${slash(v.where, v.step)}（${md(v.start)} 立てた）を一覧から外します。`))
     shutRec(v, v.key);
 }
 
@@ -1227,7 +1257,8 @@ function shutVial(i){
    呼び名や日付で絞ってから押す。書き直しは 1 回で、取り消しもまとめてできる */
 function shutShown(){
   if(!VS.length) return;
-  const names = VS.slice(0, 5).map(v => `・ ${v.where} / ${v.step}`).join(String.fromCharCode(10));
+  const names = VS.slice(0, 5).map(v => "・ " + slash(v.where, v.step))
+                  .join(String.fromCharCode(10));
   if(!confirm(`いま出ている ${VS.length} 本を一覧から外します。`
       + String.fromCharCode(10, 10) + names
       + (VS.length > 5 ? String.fromCharCode(10) + `ほか ${VS.length - 5} 本` : "")
@@ -1292,7 +1323,7 @@ function drawNow(){
     DS.length > 1 ? `<button class="lnk" onclick="saveDissect(-1)">${
       DS.length} 件まとめて ics</button>` : ""}</div>`);
   out.push(DS.length ? DS.map((d, i) => `<div class="ev${past(d.due) ? " old" : ""}">
-      <div class="evm"><div class="evw">${esc(d.where)} / ${esc(d.step)}</div>
+      <div class="evm"><div class="evw">${esc(slash(d.where, d.step))}</div>
         <div class="evt">white pupa ${esc(d.picked)} の ${esc(d.apf)}h 後${
           d.n ? ` ・ ${esc(d.n)} 匹` : ""}${d.note ? ` ・ ${esc(d.note)}` : ""}</div></div>
       <div class="evr"><div class="cd"><b>${esc(dayName(d.due))}</b> ${
