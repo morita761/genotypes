@@ -1165,9 +1165,17 @@ const icsText = s => (s ?? "").toString()
   .replace(/\\/g, "\\\\").replace(/[;,]/g, c => "\\" + c);
 /* 中身の改行は「\n」の 2 文字で書く。生の改行を入れると、そこで行が切れて壊れる */
 const icsBody = (...xs) => xs.filter(Boolean).map(icsText).join("\\n");
+/* UID。日本語は \w で全部落ちるので、落とした形だけでは別の瓶どうしが重なる。
+   元の字面から作った番号を足して分ける。同じものなら何度でも同じ値になるので、
+   入れ直せば増えずに上書きになる */
+function uidOf(s){
+  let h = 5381;
+  for(let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return s.replace(/[^\w-]/g, "") + "-" + h.toString(36);
+}
 function icsEvent(d){
   const st = toDate(d.due), en = new Date(st.getTime() + 60 * 60000);
-  const uid = (d.condition + "-" + d.step + "-" + d.picked).replace(/[^\w-]/g, "");
+  const uid = uidOf(d.condition + "-" + d.step + "-" + d.picked);
   return ["BEGIN:VEVENT", "UID:" + uid + "@genotypes",
     "DTSTAMP:" + utcStamp(new Date()),
     "DTSTART:" + stamp(st), "DTEND:" + stamp(en),
@@ -1202,9 +1210,7 @@ function vialEvents(v){
   return v.marks.filter(m => m.win > 0).map(m => {
     const en = new Date(m.at + "T00:00:00");
     en.setDate(en.getDate() + m.win);
-    /* 名前は日本語だと \w で全部落ちて重なるので、何日目かで区別する */
-    const uid = (v.condition + "-" + v.step + "-" + v.start + "-d" + m.day)
-      .replace(/[^\w-]/g, "");
+    const uid = uidOf(v.condition + "-" + v.step + "-" + v.start + "-d" + m.day);
     return ["BEGIN:VEVENT", "UID:" + uid + "@genotypes",
       "DTSTAMP:" + utcStamp(new Date()),
       "DTSTART;VALUE=DATE:" + dayStr(m.at), "DTEND;VALUE=DATE:" + dayStr(ymd(en)),
